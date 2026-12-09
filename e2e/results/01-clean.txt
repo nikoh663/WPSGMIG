@@ -37,7 +37,7 @@
  ◆ Copying your site
   ✓ Found WordPress 7.2 running on PHP 8.2.36.
   ✓ Your site is about 223.7 MB in total: 223.4 MB of files (4,188 files) and
-    288.0 KB of database (13 tables).
+    336.0 KB of database (13 tables).
 
   Where the space goes:
       138.5 MB  WordPress itself
@@ -64,8 +64,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,184 files · 9s
-  ✓ The database is copied over (176.1 KB).
+  ✓ Copying files  189 MB · 4,184 files · 24s
+  ✓ The database is copied over (177.7 KB).
 
  ◆ Setting up its new home
 
@@ -92,9 +92,11 @@
     will be replaced.
   › [y/N] y
 
-  ? Which plugins should I install and activate on the copy once it works?
+  ? Which plugins should I install and activate on every copy once it works?
     Their names from the WordPress plugin directory, separated by commas, for
-    example akismet,wordfence. Type none for none.
+    example akismet,wordfence. Type none for none. I only ask this once: next
+    time I install the same ones without asking (change them with
+    --install-plugins).
     Press Enter for none
   › none
 
@@ -116,7 +118,7 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (23s)
+  ✓ All done! Your site has been copied.  (39s)
 
   • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
     address https://dest.test.
@@ -130,7 +132,7 @@
     customers too), take payments and run scheduled tasks. Switch off anything
     that must not happen twice.
   • No plugins were installed on the copy (none were chosen).
-  • Where the time went: copying the files 11s.
+  • Where the time went: copying the files 26s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 
   I could not work out this server's IP address. Run dig +short $(hostname)

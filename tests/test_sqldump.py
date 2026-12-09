@@ -46,6 +46,23 @@ class ServerSupportTests(unittest.TestCase):
         self.assertIsNone(MYSQL57.charset("klingon"))
         self.assertIsNone(MYSQL57.collation("klingon_ci"))
 
+    def test_mariadb11_uca1400_on_mysql8(self):
+        # The real failure: "Unknown collation: 'utf8mb3_uca1400_ai_ci'" on a MySQL 8 destination.
+        mysql8 = ServerSupport.from_rows([
+            ["utf8mb4_0900_ai_ci", "utf8mb4", "Yes"], ["utf8mb4_unicode_520_ci", "utf8mb4", ""], ["utf8mb4_bin", "utf8mb4", ""],
+            ["utf8mb3_general_ci", "utf8mb3", "Yes"], ["utf8mb3_unicode_520_ci", "utf8mb3", ""], ["utf8mb3_bin", "utf8mb3", ""],
+        ])
+        self.assertEqual(mysql8.collation("utf8mb3_uca1400_ai_ci"), "utf8mb3_unicode_520_ci")
+        self.assertEqual(mysql8.collation("utf8mb3_uca1400_nopad_ai_ci"), "utf8mb3_unicode_520_ci")
+        self.assertEqual(mysql8.collation("utf8mb3_uca1400_as_cs"), "utf8mb3_bin")
+        self.assertEqual(mysql8.collation("utf8mb4_uca1400_ai_ci"), "utf8mb4_unicode_520_ci")
+        self.assertEqual(mysql8.collation("utf8mb4_uca1400_swedish_ai_ci"), "utf8mb4_unicode_520_ci")
+        report = sqldump.FixReport()
+        fixed = sqldump.fix_statement("CREATE TABLE `t` (`a` varchar(10)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_uca1400_ai_ci", mysql8, report)
+        self.assertTrue(fixed.endswith("DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_unicode_520_ci"))
+        # A MySQL 5.7 destination only knows the name utf8.
+        self.assertEqual(MYSQL57.collation("utf8mb3_uca1400_ai_ci"), "utf8_unicode_ci")
+
     def test_charset_default_when_no_preferred_collation(self):
         support = ServerSupport.from_rows([["latin1_swedish_ci", "latin1", "Yes"]])
         self.assertEqual(support.collation("latin1_german3_ci"), "latin1_swedish_ci")

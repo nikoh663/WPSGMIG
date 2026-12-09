@@ -71,12 +71,14 @@ extensions (all common on hosting). It runs as your normal hosting user and does
    import fails.
 9. Removes this server's access and the plugin from the old site (the plugin
    only if this tool installed it).
-10. Installs and activates the plugins you chose on the copy once it works,
-    the same as `wp plugin install <plugins> --activate`. It asks which ones
-    during setup (it remembers your last answer; `none` for none), or takes
-    them from `--install-plugins`. Each plugin's result is shown: installed
-    and activated, already there (and now active), or not installed, with
-    the command to retry.
+10. Installs and activates your plugins on the copy once it works, the same
+    as `wp plugin install <plugins> --activate`. It does not ask: it uses the
+    list saved on this server in `~/.wpmigrate/settings.json`. Only the very
+    first run on a server, with nothing saved yet, asks once (`none` for
+    none) and saves the answer. `--install-plugins` changes the list for this
+    run and saves it (`--install-plugins none` saves an empty list). Each
+    plugin's result is shown: installed and activated, already there (and now
+    active), or not installed, with the command to retry.
 11. Prints a summary of what to check next, and where the time went. It ends
     with a hosts-file line in yellow, such as
     `203.0.113.10 example.com www.example.com`, so you can see the copy on
@@ -104,17 +106,17 @@ Type them when asked, or set `WPMIGRATE_ADMIN_PASSWORD` and
 `WPMIGRATE_DB_PASSWORD`. The tool removes those from its environment as soon as
 it has read them.
 
-The tool asks which plugins to install on the copy. To answer in advance,
-list their slugs (or .zip files) after `--install-plugins`, separated by
-commas. Add it to the end of the run command:
+The plugins to install on every copy are asked once per server and then
+saved in `~/.wpmigrate/settings.json`. To set or change them, list their
+slugs (or .zip files) after `--install-plugins`, separated by commas. The new
+list is used from then on:
 
 ```
 python3 ~/wpmigrate.pyz --install-plugins akismet,wordfence
 ```
 
-Set `WPMIGRATE_INSTALL_PLUGINS=akismet,wordfence` in your shell profile to have
-it on every run. If an install fails, the copy is kept and the tool prints the
-command to try again.
+If an install fails, the copy is kept and the tool prints the command to try
+again.
 
 Example of a run with no questions:
 
@@ -134,8 +136,11 @@ server here and fixes what would stop the import. It says what it changed:
   MySQL 5.7 refuse ("Unknown collation"). They become the closest collation
   the server has: `utf8mb4_unicode_520_ci` (or `utf8mb4_unicode_ci`,
   `utf8mb4_general_ci`) for case-insensitive ones, `utf8mb4_bin` for
-  case-sensitive ones. MariaDB's `uca1400` collations on MySQL, and
-  `utf8mb3` on servers that only know `utf8`, are handled the same way.
+  case-sensitive ones. MariaDB 10.10 and later name their collations
+  `utf8mb4_uca1400_ai_ci` and `utf8mb3_uca1400_ai_ci`, which MySQL does not
+  know; they become `utf8mb4_unicode_520_ci` and `utf8mb3_unicode_520_ci`
+  (or `utf8_unicode_ci` on MySQL 5.7). `utf8mb3` on servers that only know
+  `utf8` is handled the same way.
   The tool asks the server which ones it has, so nothing is changed that
   already works.
 - **`CREATE DATABASE`, `ALTER DATABASE`, `DROP DATABASE` and `USE`** are left

@@ -800,12 +800,16 @@ def _settings_file(ctx: Context) -> Path:
     return ctx.system.home() / ".wpmigrate" / "settings.json"
 
 
-def _saved_plugins(ctx: Context) -> list[str]:
+def _saved_plugins(ctx: Context) -> list[str] | None:
+    """The plugin list saved on this server, or None if none was ever saved."""
     try:
-        saved = json.loads(_settings_file(ctx).read_text(encoding="utf-8")).get("install_plugins") or []
+        settings = json.loads(_settings_file(ctx).read_text(encoding="utf-8"))
+        if not isinstance(settings, dict) or "install_plugins" not in settings:
+            return None
+        saved = settings.get("install_plugins") or []
         return dest.parse_plugin_list(",".join(str(item) for item in saved))
     except (OSError, ValueError, AttributeError):
-        return []
+        return None
 
 
 def _save_plugins(ctx: Context, plugins: list[str]) -> None:
@@ -818,28 +822,37 @@ def _save_plugins(ctx: Context, plugins: list[str]) -> None:
         settings = {}
     settings["install_plugins"] = plugins
     try:
+        LocalSystem.make_private_dir(path.parent)
         LocalSystem.write_private_file(path, json.dumps(settings, indent=2))
     except OSError as error:
         ctx.log(f"could not save the plugin choice: {error}")
 
 
 def choose_plugins(ctx: Context) -> None:
-    """Ask which plugins to install on the copy once it works (asked once, remembered)."""
+    """Which plugins to install on the copy once it works.
+
+    Not asked: the list saved on this server is used, or the one given with
+    --install-plugins (which also becomes the saved list). Only on the very
+    first run on a server, with nothing saved yet, is the person asked once.
+    """
     state = ctx.st
     if state.get("plugins_wanted") is not None:
         return
-    if ctx.options.install_plugins:
+    saved = _saved_plugins(ctx)
+    if ctx.options.install_plugins_given:
         plugins = list(ctx.options.install_plugins)
+        _save_plugins(ctx, plugins)
+    elif saved is not None:
+        plugins = saved
     else:
-        saved = _saved_plugins(ctx)
-        default = ",".join(saved) if saved else "none"
         plugins = None
         for _ in range(3):
             answer = ctx.prompter.ask_text(TextQuestion(
                 "install_plugins",
-                "Which plugins should I install and activate on the copy once it works?",
-                default=default,
-                help="Their names from the WordPress plugin directory, separated by commas, for example akismet,wordfence. Type none for none.",
+                "Which plugins should I install and activate on every copy once it works?",
+                default="none",
+                help="Their names from the WordPress plugin directory, separated by commas, for example akismet,wordfence. Type none for none. "
+                     "I only ask this once: next time I install the same ones without asking (change them with --install-plugins).",
             )).strip()
             if answer.lower() in ("", "none", "no", "-"):
                 plugins = []

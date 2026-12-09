@@ -251,8 +251,6 @@ def presets_from(args: argparse.Namespace) -> dict[str, Any]:
         presets["cleanup_source"] = args.cleanup_source == "yes"
     if args.skip_backups:
         presets["copy_extra_files"] = "none" if args.skip_backups == "yes" else "all"
-    if args.install_plugins:
-        presets["install_plugins"] = args.install_plugins
     if args.resume:
         presets["resume"] = args.resume == "yes"
     if args.non_interactive:
@@ -288,7 +286,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.db_file and not Path(os.path.expanduser(args.db_file)).is_file():
         parser.error(f"--db-file: there is no file at {args.db_file}")
     try:
-        install_plugins = destination.parse_plugin_list(args.install_plugins or "")
+        plugins_text = (args.install_plugins or "").strip()
+        install_plugins = [] if plugins_text.lower() in ("none", "no", "-") else destination.parse_plugin_list(plugins_text)
     except ValueError as error:
         parser.error(f"--install-plugins: {error}")
     terminal = Terminal(sys.stdout)
@@ -314,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         keep_downloads=bool(args.keep_downloads),
         file_layout=args.file_layout or "move",
         install_plugins=tuple(install_plugins),
+        install_plugins_given=bool(args.install_plugins),
         server_ip=args.server_ip,
         db_file=Path(os.path.expanduser(args.db_file)).resolve() if args.db_file else None,
     )
