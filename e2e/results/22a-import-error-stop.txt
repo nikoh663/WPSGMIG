@@ -1,0 +1,142 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.4.0                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? Which site would you like to copy?
+    Type its address, for example https://example.com
+  › src-c.test
+
+  ? What is your admin username (or e-mail) on that site?
+    The one you use to sign in at wp-admin.
+  › admin
+
+  ? And the password for "admin"?
+    It is not shown while you type.
+  › 
+
+  ? What address should the copy use?
+    This folder looks like it is served at https://dest.test. To keep the old
+    address instead (and point the domain here later), type https://src-c.test
+    Press Enter for https://dest.test
+  › https://dest.test
+
+ ◆ Getting connected
+  ✓ Using PHP 8.3.6 at /usr/bin/php.
+  ✓ Everything needed is in place.
+  ✓ Signed in to your original site.
+  ✓ Added a small helper plugin to your original site (it is removed again at
+    the end).
+  ✓ Your original site and this server are now connected.
+
+ ◆ Copying your site
+  ✓ Found WordPress 7.2 running on PHP 8.2.36.
+  ✓ Your site is about 132.1 MB in total: 131.9 MB of files (4,180 files) and
+    288.0 KB of database (16 tables).
+
+  Where the space goes:
+      113.7 MB  WordPress itself
+       17.0 MB  themes
+        1.2 MB  plugins
+        1.7 KB  other files
+
+  Backup archives made by plugins such as All-in-One WP Migration, UpdraftPlus
+  and Duplicator are never part of the copy, and neither are cache and log
+  files.
+  ✓ Copying files  132 MB · 4,181 files · 7s
+  ✓ The database is copied over (178.9 KB).
+
+ ◆ Setting up its new home
+
+  ? Which folder should the copy go in?
+    You can also type a subfolder name such as blog, or a full path.
+    Press Enter for /home/wpuser/www/dest.test/public_html
+  › 
+
+  Next, the database for the copy. If you do not have one yet, create an empty
+  database and a user for it in your hosting panel first.
+
+  ? Database name
+  › site_new
+
+  ? Database user
+  › site_new
+
+  ? Database password
+    It is not shown while you type.
+  › 
+  ✓ Connected to the database site_new (MySQL 10.11.20-MariaDB-ubu2204).
+
+  ? Ready to import into the database site_new? Any tables that start with wp_
+    will be replaced.
+  › [y/N] y
+
+  ? Which plugins should I install and activate on the copy once it works?
+    Their names from the WordPress plugin directory, separated by commas, for
+    example akismet,wordfence. Type none for none.
+    Press Enter for none
+  › none
+
+ ◆ Putting everything in place
+
+  I adjusted the database so it fits this server:
+  • Changed collations and character sets this database server does not have
+    to the closest ones it has (utf8mb4_0900_ai_ci → utf8mb4_unicode_520_ci,
+    utf8mb4_0900_as_cs → utf8mb4_bin).
+
+  The database could not be imported.
+  
+  What the database server said: You have an error in your SQL syntax; check
+  the manual that corresponds to your MariaDB server version for the right
+  syntax to use near '(lower(`email`))) ) ENGINE=InnoDB DEFAULT
+  CHARSET=utf8mb4 COLLATE=utf8mb4_uni...' at line 5
+  What it means: The database server cannot read a statement in the file. It
+  may use something only another MySQL or MariaDB version understands, or the
+  file was cut off or changed by mistake.
+  Where: line 108 of
+  /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql (table
+  wp_mysql8_fx)
+           105 |   `id` int NOT NULL,
+           106 |   `email` varchar(100) DEFAULT NULL,
+           107 |   PRIMARY KEY (`id`),
+    ▶      108 |   KEY `email_lower` ((lower(`email`)))
+           109 | ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicod
+  How to fix it: Look at the statement around that line and correct it, or
+  remove it if it is not needed.
+  
+  I saved the database as a file you can fix (152.5 KB, with my automatic
+  fixes already in it):
+  /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql
+  Edit it here on the server:
+  $ nano +108 /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql
+  Or download it to your computer (run this there; use the address you connect
+  to by SSH):
+  $ scp wpuser@vm:/home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql .
+  Upload the fixed file anywhere on this server (or fix it in place), then
+  choose to import it. A .sql or .sql.gz file works, also one exported with
+  phpMyAdmin or mysqldump.
+
+  ? What would you like to do?
+    1. Import a fixed copy of the database (I will ask where it is).  (default)
+    2. Try the same import again (for example after a change in your hosting
+       panel).
+    3. Stop here for now. Run me again when the file is fixed; I continue from
+       here.
+  › Type a number [1]: 3
+
+  ✗ The database could not be imported: You have an error in your SQL syntax;
+    check the manual that corresponds to your MariaDB server version for the
+    right syntax to use near '(lower(`email`))) ) ENGINE=InnoDB DEFAULT
+    CHARSET=utf8mb4 COLLA
+  → Fix /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql around
+    line 108, then run the tool again and choose to import it (or give it with
+    --db-file). Everything else is kept, so it continues from here.
+    A detailed log is in
+    /home/wpuser/.wpmigrate/sites/src-c.test/wpmigrate.log
+
+[drive] exit code: 13

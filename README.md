@@ -66,7 +66,9 @@ extensions (all common on hosting). It runs as your normal hosting user and does
      remove them; or leave them. Files the host puts there, such as
      `.well-known`, `cgi-bin` and `Default.html`, are left alone.
 8. Imports the database, puts the files in place, writes `wp-config.php`, and
-   checks that WordPress starts.
+   checks that WordPress starts. See [The database import](#the-database-import)
+   for what it changes in the database file first, and what happens when the
+   import fails.
 9. Removes this server's access and the plugin from the old site (the plugin
    only if this tool installed it).
 10. Installs and activates the plugins you chose on the copy once it works,
@@ -122,6 +124,56 @@ WPMIGRATE_ADMIN_PASSWORD=... WPMIGRATE_DB_PASSWORD=... python3 ~/wpmigrate.pyz \
   --db-name site_db --db-user site_user --replace-tables
 ```
 
+## The database import
+
+Before importing, the tool checks the database file against the database
+server here and fixes what would stop the import. It says what it changed:
+
+- **Collations and character sets this server does not have.** A site from
+  MySQL 8 often has tables with `utf8mb4_0900_ai_ci`, which MariaDB and
+  MySQL 5.7 refuse ("Unknown collation"). They become the closest collation
+  the server has: `utf8mb4_unicode_520_ci` (or `utf8mb4_unicode_ci`,
+  `utf8mb4_general_ci`) for case-insensitive ones, `utf8mb4_bin` for
+  case-sensitive ones. MariaDB's `uca1400` collations on MySQL, and
+  `utf8mb3` on servers that only know `utf8`, are handled the same way.
+  The tool asks the server which ones it has, so nothing is changed that
+  already works.
+- **`CREATE DATABASE`, `ALTER DATABASE`, `DROP DATABASE` and `USE`** are left
+  out. The copy always goes into the database you chose.
+- **`DEFINER=user@host`** on views, triggers, stored routines and events
+  becomes `DEFINER=CURRENT_USER`, the database user of the copy. Creating them
+  for another user needs privileges a hosting account does not have.
+- From files made with mysqldump or phpMyAdmin also: `LOCK TABLES`, and the
+  replication settings `SQL_LOG_BIN` and `GTID_PURGED`, which only an
+  administrator may set. Triggers and routines written between `DELIMITER`
+  lines are added after the tables.
+
+Only statements that define things are looked at, and only outside quoted
+text: the rows (posts, options and so on) are never changed. The transfer
+engine copies tables only, not views or triggers, so the definer fix matters
+for a file you supply yourself.
+
+**When the import still fails**, the tool shows what the database server
+said, what it means in plain words, the line in the file with the lines
+around it, and what usually fixes it. It saves the database (with its own
+fixes already in it) as `~/.wpmigrate/sites/<site>/database-to-fix.sql` and
+prints the commands to edit it on the server (`nano +<line> ...`) or to
+download it (`scp ...`). Then it asks:
+
+1. **Import a fixed copy.** Give the path of the fixed file; Enter takes
+   `database-to-fix.sql`, so you can fix it in place from another terminal.
+   A `.sql` or `.sql.gz` file works, also one exported with phpMyAdmin or
+   mysqldump. It is checked and fixed the same way, imported from the start,
+   and the old address in it is changed to the new one afterwards.
+2. **Try the same import again**, for example after changing something in
+   your hosting panel.
+3. **Stop here.** Run the tool again when the file is fixed: it shows the
+   problem again and asks the same question. Everything else is kept.
+
+`--db-file PATH` imports that file instead of the downloaded database, also
+in an unattended run (`--non-interactive` stops with the explanation instead
+of asking).
+
 ## Exit codes
 
 | Code | Meaning |
@@ -145,8 +197,8 @@ tool writes no PHP files of its own into the website folder.
 
 - **Passwords:** never written to the state file or the log, and removed from
   all log and error output.
-- **After a successful copy:** the database dump and the login cookies are
-  deleted, unless you pass `--keep-downloads`.
+- **After a successful copy:** the database dump, `database-to-fix.sql` and
+  the login cookies are deleted, unless you pass `--keep-downloads`.
 - **After the old site is tidied up:** Reprint's working folder and the
   download are deleted too, because Reprint's own state holds the database
   password in plain text.

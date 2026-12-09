@@ -72,6 +72,9 @@ def stage_summary(ctx: Context) -> None:
     if not ctx.options.keep_downloads:
         if ctx.p.sql_dump.exists():
             ctx.p.sql_dump.unlink()
+        for leftover in (ctx.p.root / "database-to-fix.sql", ctx.p.root / "database-after-import.json"):
+            if leftover.exists():
+                leftover.unlink()
         if ctx.p.cookie_file.exists():
             ctx.p.cookie_file.unlink()
         if ctx.p.assemble.exists():

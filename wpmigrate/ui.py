@@ -323,11 +323,15 @@ class Renderer:
             if event.details.get("kind") == "note":
                 t.write("")
                 for paragraph in event.message.splitlines():
-                    if paragraph.startswith("  "):
+                    if paragraph.startswith("  $ "):
+                        # A command to copy: never cut or wrap it.
+                        t.write("  " + t.style(paragraph[2:], "cyan"))
+                    elif paragraph.startswith("  "):
                         # A table row: keep it on one line.
                         t.write("  " + paragraph[: t.columns - 3])
                     else:
-                        for line in t.wrap(paragraph, first="  ", rest="  "):
+                        rest = "    " if paragraph.startswith("• ") else "  "
+                        for line in t.wrap(paragraph, first="  ", rest=rest):
                             t.write(line)
             elif event.message.endswith("..."):
                 text = event.message[:-3]

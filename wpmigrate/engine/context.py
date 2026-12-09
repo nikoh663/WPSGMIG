@@ -48,6 +48,7 @@ class Options:
     file_layout: str = "move"
     install_plugins: tuple[str, ...] = ()
     server_ip: str | None = None
+    db_file: Path | None = None
     sleep: Callable[[float], None] = time.sleep
 
 

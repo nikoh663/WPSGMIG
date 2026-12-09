@@ -4,7 +4,7 @@ distinguished_name=dn
 [ext]
 authorityKeyIdentifier=keyid
 subjectKeyIdentifier=hash
-subjectAltName=DNS:src-a.test,DNS:src-b.test,DNS:dest.test,DNS:*.dest.test
+subjectAltName=DNS:src-a.test,DNS:src-b.test,DNS:src-c.test,DNS:dest.test,DNS:*.dest.test
 basicConstraints=CA:FALSE
 keyUsage=digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
