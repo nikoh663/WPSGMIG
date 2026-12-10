@@ -20,6 +20,7 @@ from wpmigrate.engine.errors import MigrationError
 from wpmigrate.engine.prompts import Choice, ChoiceQuestion, NoAnswerAvailable, TextQuestion
 
 MAX_IP_ATTEMPTS = 3
+SOURCE_STAGES = ("login", "plugin", "authorize")
 
 
 def _this_server(ctx: Context) -> list[str]:
@@ -72,9 +73,7 @@ def where_address_leads(ctx: Context, source_url: str) -> str:
         probe_url = _with_host(folder_url, host)
         if pinning.folder_serves_address(start_dir, probe_url):
             ctx.log(f"reach check: {probe_url} is served from {start_dir}")
-            # A WordPress site already in this folder could be the original itself
-            # (copying within one server), so that case gets a question instead.
-            if _same_path(probe_url, source_url) and not (start_dir / "wp-config.php").exists():
+            if _same_path(probe_url, source_url):
                 return "this-folder"
             return "here"
     mine = _this_server(ctx)
@@ -145,6 +144,22 @@ def _ask_for_ip(ctx: Context, source_url: str, mine: list[str]) -> str:
     raise AssertionError("unreachable")
 
 
+def _use_ip(ctx: Context, ip: str) -> None:
+    """Remember the old server's IP. Steps done before it was known reached this
+    server instead of the original site, so they are done again."""
+    state = ctx.st
+    state.set("source_ip", ip)
+    redo = [name for name in SOURCE_STAGES if state.stage_done(name)]
+    for name in SOURCE_STAGES:
+        state.reset_stage(name)
+    state.set("authorized", False)
+    cookies = getattr(ctx.p, "cookie_file", None) if getattr(ctx, "paths", None) is not None else None
+    if cookies is not None and cookies.exists():
+        cookies.unlink()
+    if redo:
+        ctx.log(f"reach check: redoing {redo}, which reached this server instead of the original site")
+
+
 def check_source_address(ctx: Context) -> None:
     """Make sure requests for the original site reach the old server, not this one."""
     state = ctx.st
@@ -158,7 +173,7 @@ def check_source_address(ctx: Context) -> None:
             problem = _check_ip(ctx, source_url, given, _this_server(ctx))
             if problem:
                 raise MigrationError(problem, "Check the address given with --source-ip (or WPMIGRATE_SOURCE_IP) and run me again.", code="SOURCE_IP_WRONG")
-            state.set("source_ip", given)
+            _use_ip(ctx, given)
         ctx.info(f"I'll reach your original site at {given}, as you asked.")
         return
     if state.get("source_ip"):
@@ -167,6 +182,24 @@ def check_source_address(ctx: Context) -> None:
     leads = where_address_leads(ctx, source_url)
     if leads == "elsewhere":
         return
+    start_dir = Path(ctx.options.start_dir)
+    if leads == "this-folder" and (start_dir / "wp-config.php").exists():
+        # The address is answered by the WordPress site in this very folder: almost
+        # always an earlier copy or a placeholder, not the original.
+        choice = ctx.prompter.ask_choice(
+            ChoiceQuestion(
+                "source_on_this_server",
+                f"{host} is answered by the WordPress site in this folder ({start_dir}), on this server. "
+                "That is usually an earlier copy or a placeholder, not your original site. Where is your original site?",
+                [
+                    Choice("elsewhere", "On the old server. I'll give you its IP address."),
+                    Choice("here", "It really is the site in this folder. Carry on."),
+                ],
+                default="elsewhere",
+            )
+        )
+        if choice == "here":
+            return
     if leads == "here":
         here = original_files_here(Path(ctx.options.start_dir), source_url)
         if here:
@@ -196,5 +229,5 @@ def check_source_address(ctx: Context) -> None:
         f"{host} so HTTPS works as usual. Nothing on your domain's DNS needs to change."
     )
     ip = _ask_for_ip(ctx, source_url, mine)
-    state.set("source_ip", ip)
+    _use_ip(ctx, ip)
     ctx.info(f"Got it. I'll reach your original site at {ip}.")

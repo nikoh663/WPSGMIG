@@ -124,9 +124,8 @@ later stage is the same code a first run uses.
 
 Checked with unit tests (`tests/test_pinning.py`: a real TLS server with a
 certificate for one name only, reached at 127.0.0.1 through the Python client,
-through the local proxy with `curl`, and with PHP curl and `ALL_PROXY` the way
-the transfer engine does it; the proxy refuses other names and callers without
-its password) and in the Docker environment with the transfer engine built from
+and through the PHP shim inside a small phar, with no proxy and no listening
+socket) and in the Docker environment with the transfer engine built from
 the v0.11.8 tag:
 
 | # | Scenario | Transcript | Result |
@@ -135,6 +134,16 @@ the v0.11.8 tag:
 | 26 | Same, unattended, `WPMIGRATE_SOURCE_IP` given | `26-domain-points-here-unattended.txt` | Pass, no questions. The summary says this server already sends the domain to itself. |
 | 27 | Same, unattended, no IP given | `27-domain-points-here-unattended-no-ip.txt` | Stops before logging in and names `--source-ip` / `WPMIGRATE_SOURCE_IP`. |
 | 1 | A normal copy (address resolves to the source) | not kept | Pass, no new question; the log shows the check found the address elsewhere. |
+| 28 | The folder already holds a WordPress copy that answers for src-a.test (Niko's real case, where the first 1.6.0 build logged in to the new server's copy) | `28-earlier-copy-in-folder.txt` | Pass. The tool says the address is answered by the WordPress site in this folder, defaults to "On the old server", takes the IP and logs in to the real source. |
+
+The first 1.6.0 build sent the transfer engine through a local proxy. On
+SiteGround, `listen()` is refused ("Operation not permitted"), so it crashed.
+The transfer engine is now pinned without any socket: a PHP shim loaded before
+reprint.phar adds `CURLOPT_RESOLVE` to every curl handle (it rewrites
+`curl_init(` while PHP includes the archive's files). Scenario 25 was run again
+with it and passed, and the transfer engine printed nothing on stderr. An
+unexpected error now ends with a short message and the details go to the log,
+instead of a Python traceback.
 
 Not tested: the public-DNS suggestion against the real resolvers (blocked on
 the test machine; unit tests cover the choice), and IPv6-only old servers.

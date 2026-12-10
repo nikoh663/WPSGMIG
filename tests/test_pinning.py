@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from wpmigrate.engine import pinning, stages_reach
+from wpmigrate.engine import pinning, reprint, stages_reach
 from wpmigrate.engine.context import Options
 from wpmigrate.engine.errors import MigrationError
 from wpmigrate.engine.http import HttpClient
@@ -92,35 +92,38 @@ class PinnedTransportTests(unittest.TestCase):
         self.assertFalse(wrong.ok)
         self.assertTrue(wrong.error.startswith("certificate"), wrong.error)
 
-    @unittest.skipUnless(shutil.which("curl"), "needs curl")
-    def test_proxy_tunnels_curl_to_the_pinned_ip(self):
-        with pinning.PinProxy({NAME: "127.0.0.1"}) as proxy:
-            env = {**os.environ, **proxy.child_env()}
-            ok = subprocess.run(["curl", "-sS", "--cacert", str(self.cert), f"https://{NAME}:{self.port}/hello"], env=env, capture_output=True, text=True, timeout=20)
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertIn("old server", ok.stdout)
-            self.assertEqual(self.sni[-1], NAME)
-            other = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", f"https://example.invalid:{self.port}/"], env=env, capture_output=True, text=True, timeout=20)
-            self.assertNotEqual(other.returncode, 0)
-            stolen = dict(env, **{key: f"http://127.0.0.1:{proxy.port}" for key, value in proxy.child_env().items() if value})
-            refused = subprocess.run(["curl", "-sS", "--cacert", str(self.cert), f"https://{NAME}:{self.port}/"], env=stolen, capture_output=True, text=True, timeout=20)
-            self.assertNotEqual(refused.returncode, 0, "the proxy must want its password")
-
     @unittest.skipUnless(shutil.which("php"), "needs php")
-    def test_php_curl_with_all_proxy_like_the_transfer_engine(self):
-        script = (
-            "$ch = curl_init($argv[1]);"
-            " $p = getenv('ALL_PROXY'); if ($p) { curl_setopt($ch, CURLOPT_PROXY, $p); }"
-            " curl_setopt($ch, CURLOPT_CAINFO, $argv[2]); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);"
-            " $out = curl_exec($ch); if ($out === false) { fwrite(STDERR, curl_error($ch)); exit(1); } echo $out;"
+    def test_transfer_engine_shim_pins_curl_inside_a_phar(self):
+        """No listening socket: curl_init in the archive is rewritten to add CURLOPT_RESOLVE."""
+        with tempfile.TemporaryDirectory() as folder:
+            phar = Path(folder) / "fake.phar"
+            build = (
+                "$p = new Phar($argv[1]); $p->startBuffering();"
+                " $p->addFromString('lib/get.php', '<?php function fetch($u, $ca) { $ch = curl_init($u); $x = \\curl_init(); curl_close($x);'"
+                " . ' curl_setopt($ch, CURLOPT_CAINFO, $ca); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); $o = curl_exec($ch);'"
+                " . ' if ($o === false) { fwrite(STDERR, curl_error($ch)); exit(1); } return $o; }');"
+                " $p->addFromString('main.php', '<?php require __DIR__ . \"/lib/get.php\"; echo function_exists(\"curl_init\") ? fetch($argv[1], $argv[2]) : \"\";');"
+                " $p->setStub('<?php Phar::mapPhar(\"fake.phar\"); require \"phar://fake.phar/main.php\"; __HALT_COMPILER();');"
+                " $p->stopBuffering();"
+            )
+            made = subprocess.run(["php", "-d", "phar.readonly=0", "-r", build, str(phar)], capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            url = f"https://{NAME}:{self.port}/?reprint-api"
+            env = {**os.environ, **reprint.pinned_env({NAME: "127.0.0.1"}, url)}
+            argv = ["php", "-r", reprint.LAUNCHER, "--", str(phar), url, str(self.cert)]
+            result = subprocess.run(argv, input="[]", env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("old server", result.stdout)
+            self.assertEqual(_Handler.seen[-1][0], f"{NAME}:{self.port}")
+            self.assertEqual(self.sni[-1], NAME)
+            unpinned = subprocess.run(argv, input="[]", env={**os.environ, "NO_PROXY": "*", "no_proxy": "*"}, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(unpinned.returncode, 0, "without the shim the name does not resolve")
+
+    def test_resolve_entries(self):
+        self.assertEqual(
+            reprint.resolve_entries({"example.com": "203.0.113.5"}, "https://example.com:8443/?reprint-api"),
+            ["example.com:80:203.0.113.5", "example.com:443:203.0.113.5", "example.com:8443:203.0.113.5"],
         )
-        with pinning.PinProxy({NAME: "127.0.0.1"}) as proxy:
-            env = {**os.environ, **proxy.child_env(), "no_proxy": NAME}
-            env.update(proxy.child_env())
-            result = subprocess.run(["php", "-r", script, f"https://{NAME}:{self.port}/?reprint-api", str(self.cert)], env=env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("old server", result.stdout)
-        self.assertEqual(_Handler.seen[-1][0], f"{NAME}:{self.port}")
 
 
 class FolderProbeTests(unittest.TestCase):
@@ -148,7 +151,10 @@ class FakeState(dict):
         self[key] = value
 
     def stage_done(self, name):
-        return False
+        return name in self.get("done", ())
+
+    def reset_stage(self, name):
+        self.setdefault("reset", []).append(name)
 
 
 def make_ctx(answers=None, **options):
@@ -215,6 +221,19 @@ class CheckSourceAddressTests(unittest.TestCase):
             stages_reach.check_source_address(ctx)
         leads.assert_not_called()
         self.assertEqual(ctx.st["source_ip"], "203.0.113.5")
+
+    def test_wordpress_in_this_folder_defaults_to_the_old_server_and_redoes_source_steps(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "wp-config.php").write_text("<?php")
+            ctx, _ = make_ctx(start_dir=Path(folder))
+            ctx.st["done"] = ("login", "plugin")
+            with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
+                    mock.patch.object(pinning, "probe", return_value=OK):
+                stages_reach.check_source_address(ctx)
+        self.assertIn("source_on_this_server", ctx.prompter.asked)
+        self.assertEqual(ctx.st["source_ip"], "203.0.113.5")
+        self.assertEqual(ctx.st["reset"], ["login", "plugin", "authorize"])
+        self.assertFalse(ctx.st["authorized"])
 
     def test_wordpress_on_this_server_asks_and_defaults_to_carry_on(self):
         ctx, _ = make_ctx()

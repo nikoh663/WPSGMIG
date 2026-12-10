@@ -56,8 +56,8 @@
 
  ◆ Copying your site
   ✓ Found WordPress 7.2 running on PHP 8.2.36.
-  ✓ Your site is about 223.7 MB in total: 223.4 MB of files (4,190 files) and
-    288.0 KB of database (13 tables).
+  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,190 files) and
+    336.0 KB of database (13 tables).
 
   Where the space goes:
       138.5 MB  WordPress itself
@@ -85,7 +85,7 @@
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
   ✓ Copying files  189 MB · 4,186 files · 6s
-  ✓ The database is copied over (176.1 KB).
+  ✓ The database is copied over (178.0 KB).
 
  ◆ Setting up its new home
 
@@ -142,14 +142,16 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (25s)
+  ✓ All done! Your site has been copied.  (21s)
 
   • Your copy lives in /home/wpuser/www/src-a.test/public_html and uses the
     address https://src-a.test.
   • Its database is site_new on 172.30.0.12.
-  • The domain still points to the old server. To make visitors see the copy,
-    switch the domain's DNS (or its nameservers) to this hosting account.
-    Until then you can preview it with the hosts-file line below.
+  • This server already sends src-a.test to itself, so the copy is what you
+    see from here. Visitors may still reach the old server at 172.30.0.31
+    until the domain's public DNS points to this hosting account everywhere.
+    To preview the copy from your computer, use the hosts-file line below (and
+    remove the old one that points to the old server).
   • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
     your original site.
   • Have a look around: the home page, a few posts and pages, images, the
@@ -158,7 +160,7 @@
     customers too), take payments and run scheduled tasks. Switch off anything
     that must not happen twice.
   • No plugins were installed on the copy (none were chosen).
-  • Where the time went: copying the files 7s.
+  • Where the time went: copying the files 8s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 
   I could not work out this server's IP address. Run dig +short $(hostname)

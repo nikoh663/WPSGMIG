@@ -8,23 +8,20 @@ sends every request for the original site there while keeping the domain
 name for the Host header, TLS SNI and certificate checks.
 
 * :func:`pinned_create_connection` is used by the Python HTTP client.
-* :class:`PinProxy` is a tiny local proxy for the transfer engine (it honours
-  ``ALL_PROXY``). It only opens tunnels to the pinned names, and only for
-  callers that know its random password.
+* The transfer engine gets ``CURLOPT_RESOLVE`` entries through a small PHP
+  shim (see ``PIN_SHIM`` in :mod:`wpmigrate.engine.reprint`). A local proxy was
+  tried first, but shared hosts may refuse to let a program listen on a port.
 """
 
 from __future__ import annotations
 
-import base64
 import http.client
 import ipaddress
 import json
 import os
 import secrets
-import select
 import socket
 import ssl
-import threading
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -126,164 +123,6 @@ def pinned_handlers(pins: Mapping[str, str], context: ssl.SSLContext) -> list[ur
             return self.do_open(https_class, req, context=context)
 
     return [urllib.request.ProxyHandler({}), HTTPHandler(), HTTPSHandler()]
-
-
-# -- the local proxy for the transfer engine -------------------------------------
-
-class PinProxy:
-    """A local HTTP proxy that tunnels the original site's names to the pinned IP.
-
-    Use as a context manager; :attr:`url` goes into ``ALL_PROXY``. HTTPS goes
-    through ``CONNECT`` tunnels, so TLS stays end to end with the real domain
-    name. Plain HTTP requests are forwarded with their request line rewritten.
-    """
-
-    def __init__(self, pins: Mapping[str, str], log: Logger | None = None, connect_timeout: float = 20.0) -> None:
-        self.pins = {name.lower(): ip for name, ip in pins.items()}
-        self.log = log or (lambda message: None)
-        self.connect_timeout = connect_timeout
-        self.password = secrets.token_urlsafe(18)
-        self._expected = "Basic " + base64.b64encode(f"wpmigrate:{self.password}".encode()).decode()
-        self._server: socket.socket | None = None
-        self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
-        self.port = 0
-
-    @property
-    def url(self) -> str:
-        return f"http://wpmigrate:{self.password}@127.0.0.1:{self.port}"
-
-    def child_env(self) -> dict[str, str]:
-        """Environment for the transfer engine: everything through this proxy."""
-        url = self.url
-        return {
-            "ALL_PROXY": url, "all_proxy": url, "HTTPS_PROXY": url, "https_proxy": url, "http_proxy": url,
-            "NO_PROXY": "", "no_proxy": "",
-        }
-
-    def __enter__(self) -> "PinProxy":
-        self.start()
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.stop()
-
-    def start(self) -> None:
-        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("127.0.0.1", 0))
-        server.listen(16)
-        server.settimeout(0.5)
-        self._server = server
-        self.port = server.getsockname()[1]
-        self._thread = threading.Thread(target=self._serve, name="wpmigrate-pin-proxy", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._server is not None:
-            try:
-                self._server.close()
-            except OSError:
-                pass
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-
-    def _serve(self) -> None:
-        assert self._server is not None
-        while not self._stop.is_set():
-            try:
-                client, _ = self._server.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
-
-    @staticmethod
-    def _read_head(sock: socket.socket) -> tuple[bytes, bytes]:
-        data = b""
-        while b"\r\n\r\n" not in data:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-            if len(data) > 262144:
-                break
-        head, _, rest = data.partition(b"\r\n\r\n")
-        return head, rest
-
-    def _refuse(self, client: socket.socket, status: str) -> None:
-        try:
-            client.sendall(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
-        except OSError:
-            pass
-
-    def _handle(self, client: socket.socket) -> None:
-        upstream: socket.socket | None = None
-        try:
-            client.settimeout(60)
-            head, rest = self._read_head(client)
-            lines = head.decode("latin-1").split("\r\n")
-            if not lines or len(lines[0].split(" ")) < 3:
-                return self._refuse(client, "400 Bad Request")
-            method, target, version = lines[0].split(" ", 2)
-            headers = lines[1:]
-            auth = next((line.split(":", 1)[1].strip() for line in headers if line.lower().startswith("proxy-authorization:")), "")
-            if not secrets.compare_digest(auth, self._expected):
-                return self._refuse(client, "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"wpmigrate\"")
-            if method.upper() == "CONNECT":
-                host, _, port_text = target.rpartition(":")
-                host = host.strip("[]").lower().rstrip(".")
-                port = int(port_text or 443)
-                ip = self.pins.get(host)
-                if ip is None:
-                    self.log(f"pin proxy: refused a tunnel to {host}:{port} (not the original site)")
-                    return self._refuse(client, "403 Forbidden")
-                upstream = socket.create_connection((ip, port), timeout=self.connect_timeout)
-                client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                if rest:
-                    upstream.sendall(rest)
-            else:
-                parts = urllib.parse.urlsplit(target)
-                host = (parts.hostname or "").lower().rstrip(".")
-                ip = self.pins.get(host)
-                if parts.scheme != "http" or ip is None:
-                    return self._refuse(client, "403 Forbidden")
-                upstream = socket.create_connection((ip, parts.port or 80), timeout=self.connect_timeout)
-                path = parts.path or "/"
-                if parts.query:
-                    path += "?" + parts.query
-                kept = [line for line in headers if not line.lower().startswith(("proxy-authorization:", "proxy-connection:"))]
-                upstream.sendall(("\r\n".join([f"{method} {path} {version}", *kept]) + "\r\n\r\n").encode("latin-1") + rest)
-            self._splice(client, upstream)
-        except (OSError, ValueError) as error:
-            self.log(f"pin proxy: {error}")
-            self._refuse(client, "502 Bad Gateway")
-        finally:
-            for sock in (client, upstream):
-                if sock is not None:
-                    try:
-                        sock.close()
-                    except OSError:
-                        pass
-
-    def _splice(self, a: socket.socket, b: socket.socket) -> None:
-        a.settimeout(None)
-        b.settimeout(None)
-        sockets = [a, b]
-        while not self._stop.is_set():
-            readable, _, broken = select.select(sockets, [], sockets, 1.0)
-            if broken:
-                return
-            for sock in readable:
-                try:
-                    data = sock.recv(262144)
-                except OSError:
-                    return
-                if not data:
-                    return
-                (b if sock is a else a).sendall(data)
 
 
 # -- finding out where the address leads --------------------------------------
