@@ -161,3 +161,23 @@ manual steps always include removing it.
 | # | Scenario | Transcript | Result |
 |---|---|---|---|
 | 34 | Reprint already active on the source before the run, domain pointing here (scenario 30's answers) | `34-plugin-already-there-removed.txt` | Pass. "The transfer plugin is already active", and at the end "Removed the helper plugin from your original site"; `wp plugin list` on the source no longer shows reprint. |
+
+## 1.6.6: checking that the IP addresses are the right servers
+
+- **The old server's IP** that is typed in (or given with `--source-ip`) must
+  pass three checks before it is used. First, it is not this server: not one
+  of its network addresses or its host name's address, and it does not serve
+  the folder the tool runs in. That last check uses a random file put there,
+  and it catches this server's public address behind NAT. Second, it has a
+  valid HTTPS certificate for the domain. Third, a WordPress site answers there
+  for the domain. Not covered: another server that also holds a valid
+  certificate and a copy of the site, for example a second copy elsewhere.
+- **The hosts-file line** in the summary now uses an IP only when a random file
+  put in the copy's folder comes back from it. A WordPress answer alone could
+  come from the old server. The old server's IP is never used, and the address
+  this server itself resolves the domain to is tried as well.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 35 | Domain points here, Reprint already active on the source, two plugin .zip files to install; first the destination's IP is typed, then the source's | `35-full-check-domain-points-here.txt` | Pass. "172.30.0.20 is this server's own address" (found through the folder check, as on shared hosting), then 172.30.0.31 is accepted with the three checks named. Both plugins are active on the copy, Reprint is gone from the source, and the hosts line is `172.30.0.20 src-a.test www.src-a.test`, the server that serves the copy. |
+| 36 | Unattended, no `--install-plugins`, so the built-in list is used | `36-unattended-built-in-plugins.txt` | The list is announced and installing is tried. The test machine cannot reach wordpress.org, so each plugin is reported as not in place, with the `wp plugin install` command to run. The copy still finishes. |

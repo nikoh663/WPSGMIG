@@ -96,16 +96,45 @@ def suggest_old_ip(ctx: Context, source_url: str, mine: list[str]) -> str | None
     return None
 
 
+def _is_this_server_by_marker(ctx: Context, source_url: str, ip: str) -> bool:
+    """Whether ``ip`` serves the folder the tool runs in, which only this server can do.
+
+    Catches this server's own public address even when it is not on any of
+    its network interfaces (shared hosting behind NAT).
+    """
+    start_dir = Path(ctx.options.start_dir)
+    if not start_dir.is_dir():
+        return False
+    host = pinning.host_of(source_url)
+    urls = []
+    folder_url = dest.address_for_folder(start_dir)
+    if folder_url:
+        urls.append(folder_url)
+        if pinning.host_of(folder_url) in pinning.name_variants(host):
+            urls.append(_with_host(folder_url, host))
+    for url in dict.fromkeys(urls):
+        if pinning.folder_serves_address(start_dir, url, ip):
+            ctx.log(f"reach check: {ip} serves {start_dir} ({url}), so it is this server")
+            return True
+    return False
+
+
 def _check_ip(ctx: Context, source_url: str, ip: str, mine: list[str]) -> str | None:
-    """None when the original site answers at ``ip``, otherwise what went wrong, in plain words."""
-    if pinning.is_this_machine(ip, mine):
-        return f"{ip} is this server's own address, so it would lead back here again."
+    """None when the original site answers at ``ip``, otherwise what went wrong, in plain words.
+
+    Checks, in order: the address is not one of this server's own (its network
+    addresses, its host name's address, and whether it serves the folder the
+    tool runs in); the server there has a valid HTTPS certificate for the
+    domain; and a WordPress site answers there for the domain.
+    """
+    if pinning.is_this_machine(ip, mine) or _is_this_server_by_marker(ctx, source_url, ip):
+        return f"{ip} is this server's own address, so it would lead back here again. I need the address of the old server."
     result = pinning.probe(source_url, ip)
     ctx.log(f"reach check: {ip} -> ok={result.ok} wordpress={result.wordpress} status={result.status} {result.error}")
     host = pinning.host_of(source_url)
     if not result.ok:
         if result.error.startswith("certificate"):
-            return f"The server at {ip} answered, but not with a valid HTTPS certificate for {host} ({result.error.split(': ', 1)[-1]})."
+            return f"The server at {ip} answered, but not with a valid HTTPS certificate for {host} ({result.error.split(': ', 1)[-1]}). It is probably not the server your site is on."
         return f"I could not reach {host} at {ip} ({result.error})."
     if not result.wordpress:
         return f"The server at {ip} answered for {host} (HTTP {result.status}), but I don't see a WordPress site there."
@@ -177,7 +206,7 @@ def check_source_address(ctx: Context) -> None:
             if problem:
                 raise MigrationError(problem, "Check the address given with --source-ip (or WPMIGRATE_SOURCE_IP) and run me again.", code="SOURCE_IP_WRONG")
             _use_ip(ctx, given)
-        ctx.info(f"I'll reach your original site at {given}, as you asked.")
+        ctx.info(f"I'll reach your original site at {given}, as you asked (it is not this server, and WordPress answers there with a valid certificate).")
         return
     if state.get("source_ip"):
         ctx.info(f"Reaching your original site at {state.get('source_ip')}, the old server's address you gave me.")
@@ -233,4 +262,7 @@ def check_source_address(ctx: Context) -> None:
     )
     ip = _ask_for_ip(ctx, source_url, mine)
     _use_ip(ctx, ip)
-    ctx.info(f"Got it. I'll reach your original site at {ip}.")
+    ctx.info(
+        f"Got it. I checked {ip}: it is not this server, it has a valid HTTPS certificate for {host}, and a WordPress site answers there. "
+        "I'll reach your original site there."
+    )

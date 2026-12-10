@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wpmigrate.engine import destination as dest
+from wpmigrate.engine import pinning
 from wpmigrate.engine.destination import human_size, site_domain, timing_summary
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import MigrationError, SourceStepFailed
@@ -181,7 +182,23 @@ def _hosts_entry(ctx: Context, folder: Path, new_url: str) -> dict:
     else:
         ctx.info("Finding this server's IP address...")
         candidates = dest.server_ip_candidates(ctx.system)
-    confirmed = next((ip for ip in candidates[:5] if dest.serves_site(ip, new_url)), None)
+    old_ip = state.get("source_ip")
+    if not ctx.options.server_ip:
+        # Where this server itself sends the domain is often this server too;
+        # the check below proves it either way.
+        for ip in pinning.resolve_all(pinning.host_of(new_url)):
+            if ip not in candidates and ":" not in ip:
+                candidates.append(ip)
+    candidates = [ip for ip in candidates if ip != old_ip]
+
+    def serves_copy(ip: str) -> bool:
+        # A random file put in the copy's folder must come back from that IP.
+        # (A WordPress answer alone could also come from the old server.)
+        if folder.is_dir() and pinning.folder_serves_address(folder, new_url, ip):
+            return True
+        return not folder.is_dir() and dest.serves_site(ip, new_url)
+
+    confirmed = next((ip for ip in candidates[:6] if serves_copy(ip)), None)
     ip = confirmed or (candidates[0] if candidates else None)
     state.update({"server_ip": ip, "server_ip_confirmed": bool(confirmed)})
     ctx.log(f"server IP candidates {candidates}; confirmed {confirmed}")

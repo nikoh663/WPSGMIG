@@ -206,6 +206,20 @@ class CheckSourceAddressTests(unittest.TestCase):
         self.assertEqual(ctx.st["source_ip"], "203.0.113.9")
         self.assertTrue(any("this server's own address" in str(m) for m in messages))
 
+    def test_an_address_that_serves_this_folder_is_refused_as_this_server(self):
+        with tempfile.TemporaryDirectory() as base:
+            folder = Path(base, "www", "example.co.uk", "public_html")
+            folder.mkdir(parents=True)
+            ctx, messages = make_ctx({"source_ip": ["203.0.113.20", "203.0.113.5"]}, start_dir=folder)
+            served = lambda f, url, ip=None, **k: ip == "203.0.113.20"  # noqa: E731
+            with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
+                    mock.patch.object(pinning, "public_dns", return_value=[]), \
+                    mock.patch.object(pinning, "folder_serves_address", side_effect=served), \
+                    mock.patch.object(pinning, "probe", return_value=OK):
+                stages_reach.check_source_address(ctx)
+        self.assertEqual(ctx.st["source_ip"], "203.0.113.5")
+        self.assertTrue(any("203.0.113.20 is this server's own address" in str(m) for m in messages))
+
     def test_unattended_without_an_address_stops_with_the_option_to_use(self):
         ctx, _ = make_ctx()
         with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
