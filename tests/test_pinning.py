@@ -161,7 +161,7 @@ def make_ctx(answers=None, **options):
     messages = []
     ctx = SimpleNamespace(
         st=FakeState(source_url="https://www.example.co.uk"), options=Options(**options), prompter=ScriptedPrompter(answers or {}),
-        system=SimpleNamespace(which=lambda name: None), info=messages.append, warn=messages.append, note=messages.append, log=lambda m: None,
+        system=SimpleNamespace(which=lambda name: None, home=lambda home=tempfile.mkdtemp(prefix="wpm-home-"): Path(home)), info=messages.append, warn=messages.append, note=messages.append, log=lambda m: None,
     )
     return ctx, messages
 
@@ -173,7 +173,7 @@ class CheckSourceAddressTests(unittest.TestCase):
     def setUp(self):
         patches = [
             mock.patch.object(stages_reach, "_this_server", return_value=["198.51.100.7"]),
-            mock.patch.object(pinning, "public_dns", return_value=["198.51.100.7", "203.0.113.5"]),
+            mock.patch.object(pinning, "old_host_candidates", return_value=[("198.51.100.7", "example.co.uk"), ("203.0.113.5", "mail.example.co.uk")]),
         ]
         for patch in patches:
             patch.start()
@@ -200,7 +200,7 @@ class CheckSourceAddressTests(unittest.TestCase):
     def test_typed_address_is_checked_and_retried(self):
         ctx, messages = make_ctx({"source_ip": ["not an ip", "198.51.100.7", "203.0.113.9"]})
         with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
-                mock.patch.object(pinning, "public_dns", return_value=[]), \
+                mock.patch.object(pinning, "old_host_candidates", return_value=[]), \
                 mock.patch.object(pinning, "probe", return_value=OK):
             stages_reach.check_source_address(ctx)
         self.assertEqual(ctx.st["source_ip"], "203.0.113.9")
@@ -213,7 +213,7 @@ class CheckSourceAddressTests(unittest.TestCase):
             ctx, messages = make_ctx({"source_ip": ["203.0.113.20", "203.0.113.5"]}, start_dir=folder)
             served = lambda f, url, ip=None, **k: ip == "203.0.113.20"  # noqa: E731
             with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
-                    mock.patch.object(pinning, "public_dns", return_value=[]), \
+                    mock.patch.object(pinning, "old_host_candidates", return_value=[]), \
                     mock.patch.object(pinning, "folder_serves_address", side_effect=served), \
                     mock.patch.object(pinning, "probe", return_value=OK):
                 stages_reach.check_source_address(ctx)
@@ -223,7 +223,7 @@ class CheckSourceAddressTests(unittest.TestCase):
     def test_unattended_without_an_address_stops_with_the_option_to_use(self):
         ctx, _ = make_ctx()
         with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
-                mock.patch.object(pinning, "public_dns", return_value=[]):
+                mock.patch.object(pinning, "old_host_candidates", return_value=[]):
             with self.assertRaises(MigrationError) as caught:
                 stages_reach.check_source_address(ctx)
         self.assertEqual(caught.exception.code, "SOURCE_POINTS_HERE")
@@ -261,10 +261,29 @@ class CheckSourceAddressTests(unittest.TestCase):
         ctx, _ = make_ctx({"source_ip": "203.0.113.5"})
         empty = pinning.Probe(True, wordpress=False, status=200)
         with mock.patch.object(stages_reach, "where_address_leads", return_value="here"), \
-                mock.patch.object(pinning, "public_dns", return_value=[]), \
+                mock.patch.object(pinning, "old_host_candidates", return_value=[]), \
                 mock.patch.object(pinning, "probe", side_effect=[empty, OK]):
             stages_reach.check_source_address(ctx)
         self.assertEqual(ctx.st["source_ip"], "203.0.113.5")
+
+    def test_an_address_from_an_earlier_copy_is_suggested_after_checking(self):
+        ctx, _ = make_ctx()
+        stages_reach.remember_ip(ctx, "203.0.113.77", "other-site.co.uk")
+        with mock.patch.object(stages_reach, "where_address_leads", return_value="this-folder"), \
+                mock.patch.object(pinning, "old_host_candidates", return_value=[]), \
+                mock.patch.object(pinning, "probe", return_value=OK):
+            stages_reach.check_source_address(ctx)
+        self.assertEqual(ctx.st["source_ip"], "203.0.113.77")
+
+    def test_mail_names_in_public_dns_are_candidates(self):
+        answers = {
+            ("example.co.uk", "MX"): ["mail.example.co.uk"],
+            ("example.co.uk", "A"): ["198.51.100.7"],
+            ("mail.example.co.uk", "A"): ["203.0.113.5"],
+        }
+        with mock.patch.object(pinning, "_doh", side_effect=lambda name, rtype, **k: answers.get((name, rtype), [])):
+            found = pinning.old_host_candidates("www.example.co.uk")
+        self.assertEqual(found, [("198.51.100.7", "example.co.uk"), ("203.0.113.5", "mail.example.co.uk")])
 
     def test_same_server_copy_with_the_original_files_here_is_left_alone(self):
         with tempfile.TemporaryDirectory() as base:
@@ -278,3 +297,18 @@ class CheckSourceAddressTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostsLineTests(unittest.TestCase):
+    def test_uses_this_servers_own_address_never_the_domain_or_the_old_server(self):
+        from wpmigrate.engine import stages_finish
+        ctx, _ = make_ctx()
+        ctx.st["source_ip"] = "185.199.220.38"
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(stages_finish.dest, "server_ip_candidates", return_value=["185.199.220.38", "35.214.1.2"]), \
+                mock.patch.object(pinning, "resolve_all", return_value=["35.214.9.9"]), \
+                mock.patch.object(pinning, "folder_serves_address", return_value=False), \
+                mock.patch.object(stages_finish.dest, "serves_site", return_value=False):
+            ctx.st.update = ctx.st.update
+            entry = stages_finish._hosts_entry(ctx, Path(folder), "https://www.example.co.uk")
+        self.assertTrue(entry["hosts_line"].startswith("35.214.1.2 "))

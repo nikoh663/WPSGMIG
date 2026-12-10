@@ -9,6 +9,7 @@ original site goes there, with the domain name kept for HTTPS.
 
 from __future__ import annotations
 
+import json
 import os
 import urllib.parse
 from pathlib import Path
@@ -17,6 +18,7 @@ from wpmigrate.engine import destination as dest
 from wpmigrate.engine import pinning
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import MigrationError
+from wpmigrate.engine.system import LocalSystem
 from wpmigrate.engine.prompts import Choice, ChoiceQuestion, NoAnswerAvailable, TextQuestion
 
 MAX_IP_ATTEMPTS = 3
@@ -83,16 +85,54 @@ def where_address_leads(ctx: Context, source_url: str) -> str:
     return "elsewhere"
 
 
-def suggest_old_ip(ctx: Context, source_url: str, mine: list[str]) -> str | None:
-    """An address public DNS gives for the domain that is not this server and serves the site."""
+def _old_servers_file(ctx: Context) -> Path:
+    return ctx.system.home() / ".wpmigrate" / "old-servers.json"
+
+
+def remembered_ips(ctx: Context) -> list[str]:
+    """Old-server addresses that worked for earlier copies on this server, newest first."""
+    try:
+        data = json.loads(_old_servers_file(ctx).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [str(item.get("ip")) for item in data if isinstance(item, dict) and pinning.clean_ip(str(item.get("ip", "")))]
+
+
+def remember_ip(ctx: Context, ip: str, host: str) -> None:
+    path = _old_servers_file(ctx)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data = [item for item in data if isinstance(item, dict) and item.get("ip") != ip]
+    except (OSError, ValueError):
+        data = []
+    data.insert(0, {"ip": ip, "last_site": host})
+    try:
+        LocalSystem.make_private_dir(path.parent)
+        LocalSystem.write_private_file(path, json.dumps(data[:10], indent=2))
+    except OSError as error:
+        ctx.log(f"could not remember the old server's address: {error}")
+
+
+def suggest_old_ip(ctx: Context, source_url: str, mine: list[str]) -> tuple[str, str] | None:
+    """(address, where it came from) for an old server that passes every check, or None.
+
+    Tried in order: what public DNS says for the domain and for the names
+    that usually stay with the old host (mail, webmail, ftp, cpanel and the
+    mail servers), then old-server addresses that worked for earlier copies
+    on this server (several sites often move from the same old host). Each
+    one must pass every check in :func:`_check_ip`.
+    """
     host = pinning.host_of(source_url)
-    candidates = [ip for ip in pinning.public_dns(host, log=ctx.log) if not pinning.is_this_machine(ip, mine)]
-    ctx.log(f"reach check: public DNS suggests {candidates or 'nothing new'}")
-    for ip in candidates[:4]:
-        result = pinning.probe(source_url, ip)
-        ctx.log(f"reach check: {ip} -> ok={result.ok} wordpress={result.wordpress} status={result.status} {result.error}")
-        if result.ok and result.wordpress:
-            return ip
+    public = [(ip, name) for ip, name in pinning.old_host_candidates(host, log=ctx.log) if not pinning.is_this_machine(ip, mine)]
+    ctx.log(f"reach check: public DNS candidates {public or 'none'}")
+    tried: list[str] = []
+    options = [(ip, f"public DNS ({name})") for ip, name in public[:8]] + [(ip, "earlier copies") for ip in remembered_ips(ctx)[:4]]
+    for ip, origin in options:
+        if ip in tried:
+            continue
+        tried.append(ip)
+        if _check_ip(ctx, source_url, ip, mine) is None:
+            return ip, origin
     return None
 
 
@@ -138,19 +178,27 @@ def _check_ip(ctx: Context, source_url: str, ip: str, mine: list[str]) -> str | 
         return f"I could not reach {host} at {ip} ({result.error})."
     if not result.wordpress:
         return f"The server at {ip} answered for {host} (HTTP {result.status}), but I don't see a WordPress site there."
+    if not result.own_site:
+        other = f" ({result.links_to})" if result.links_to else ""
+        return f"The server at {ip} answers with a different WordPress site{other}, not {host}. It is probably not the server your site is on."
     return None
 
 
 def _ask_for_ip(ctx: Context, source_url: str, mine: list[str]) -> str:
     host = pinning.host_of(source_url)
     ctx.info("Looking for your old server's address...")
-    suggestion = suggest_old_ip(ctx, source_url, mine)
+    suggested = suggest_old_ip(ctx, source_url, mine)
+    suggestion = suggested[0] if suggested else None
     help_text = (
         "If you use a hosts file on your computer to see the old site, it's the IP written there. "
         "Your old host also shows it in its control panel."
     )
-    if suggestion:
-        help_text = f"Public DNS says {suggestion}, and your WordPress site answers there, so pressing Enter should be right. " + help_text
+    if suggested:
+        where = f"Your earlier copies on this server used {suggestion}" if suggested[1] == "earlier copies" else f"I found {suggestion} through {suggested[1]}"
+        help_text = (
+            f"{where}. I checked it: it is not this server, it has a valid HTTPS certificate for {host}, "
+            "and your WordPress site answers there, so pressing Enter should be right. " + help_text
+        )
     for attempt in range(1, MAX_IP_ATTEMPTS + 1):
         try:
             answer = ctx.prompter.ask_text(
@@ -206,7 +254,7 @@ def check_source_address(ctx: Context) -> None:
             if problem:
                 raise MigrationError(problem, "Check the address given with --source-ip (or WPMIGRATE_SOURCE_IP) and run me again.", code="SOURCE_IP_WRONG")
             _use_ip(ctx, given)
-        ctx.info(f"I'll reach your original site at {given}, as you asked (it is not this server, and WordPress answers there with a valid certificate).")
+        ctx.info(f"I'll reach your original site at {given}, as you asked (it is not this server, it has a valid certificate, and the WordPress site there is your site).")
         return
     if state.get("source_ip"):
         ctx.info(f"Reaching your original site at {state.get('source_ip')}, the old server's address you gave me.")
@@ -262,7 +310,8 @@ def check_source_address(ctx: Context) -> None:
     )
     ip = _ask_for_ip(ctx, source_url, mine)
     _use_ip(ctx, ip)
+    remember_ip(ctx, ip, host)
     ctx.info(
-        f"Got it. I checked {ip}: it is not this server, it has a valid HTTPS certificate for {host}, and a WordPress site answers there. "
+        f"Got it. I checked {ip}: it is not this server, it has a valid HTTPS certificate for {host}, and the WordPress site there is {host}. "
         "I'll reach your original site there."
     )

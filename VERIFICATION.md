@@ -181,3 +181,30 @@ manual steps always include removing it.
 |---|---|---|---|
 | 35 | Domain points here, Reprint already active on the source, two plugin .zip files to install; first the destination's IP is typed, then the source's | `35-full-check-domain-points-here.txt` | Pass. "172.30.0.20 is this server's own address" (found through the folder check, as on shared hosting), then 172.30.0.31 is accepted with the three checks named. Both plugins are active on the copy, Reprint is gone from the source, and the hosts line is `172.30.0.20 src-a.test www.src-a.test`, the server that serves the copy. |
 | 36 | Unattended, no `--install-plugins`, so the built-in list is used | `36-unattended-built-in-plugins.txt` | The list is announced and installing is tried. The test machine cannot reach wordpress.org, so each plugin is reported as not in place, with the `wp plugin install` command to run. The copy still finishes. |
+
+## 1.6.8: the old server's IP, checked against the right site
+
+Niko's second site (integrawindows.co.uk) on 1.6.7 got no suggested IP, and
+the check accepted an address typed in from the first site. Two problems:
+
+- **No suggestion.** Public DNS already pointed the domain to the new server,
+  so there was nothing to suggest. Now the tool also asks public DNS for the
+  names that usually stay with the old host (mail, webmail, ftp, cpanel,
+  smtp, imap and the domain's MX servers). It also remembers old-server
+  addresses that worked for earlier copies on this server
+  (`~/.wpmigrate/old-servers.json`). A candidate is offered only after it
+  passes every check below.
+- **Too lenient.** A server that answered with any WordPress site and held a
+  valid certificate for the name passed. The answering WordPress site must now
+  link to the domain itself (its home and REST API links). Otherwise it is
+  refused: "answers with a different WordPress site (other-domain), not
+  this-domain".
+- **Hosts-file line.** 1.6.6 had also started trying the address the domain
+  resolves to on this server, which breaks the rule from 1.3.7/1.3.8. The line
+  again uses only this server's own address (`dig +short $(hostname)`) and never
+  the old server's.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 35 | Same as before, run again on 1.6.8 | `35-full-check-domain-points-here.txt` | Pass. The address 172.30.0.31 is remembered. The hosts line shows `<this server's IP>` because the test machine's host name has no public address (the rule from 1.3.8). |
+| 37 | A second site (src-b.test) whose domain also points here, right after 35 | `37-second-site-other-old-server.txt` | Pass. The remembered 172.30.0.31 is not suggested, because it serves src-a.test. Typing it is refused with "answers with a different WordPress site (src-a.test), not src-b.test", and 172.30.0.32 is accepted. |

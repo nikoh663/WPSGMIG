@@ -19,6 +19,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -181,22 +182,55 @@ def is_this_machine(ip: str, mine: Iterable[str]) -> bool:
     return address.is_loopback or address.is_unspecified or ip in set(mine)
 
 
-def public_dns(host: str, *, timeout: float = 8.0, log: Logger | None = None, urls: Iterable[str] = PUBLIC_DNS) -> list[str]:
-    """The domain's IPv4 addresses as public DNS (not this server's resolver) sees them."""
-    found: list[str] = []
+def _doh(name: str, rtype: str, *, timeout: float, log: Logger | None, urls: Iterable[str]) -> list[str]:
+    """Answers of one type for ``name`` from the first public resolver that replies."""
+    code = {"A": 1, "MX": 15}[rtype]
     for template in urls:
-        url = template.format(name=urllib.parse.quote(host))
+        url = template.format(name=urllib.parse.quote(name)).replace("type=A", f"type={rtype}")
         request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "wpmigrate"})
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 data = json.loads(response.read(200_000).decode("utf-8", "replace"))
         except (OSError, ValueError) as error:
             if log:
-                log(f"public DNS {url.split('/')[2]} failed: {error}")
+                log(f"public DNS {url.split('/')[2]} failed for {name} {rtype}: {error}")
             continue
+        found: list[str] = []
         for answer in data.get("Answer") or []:
-            if answer.get("type") == 1 and is_ip(str(answer.get("data", ""))) and answer["data"] not in found:
-                found.append(answer["data"])
+            value = str(answer.get("data", "")).strip()
+            if answer.get("type") != code:
+                continue
+            if rtype == "MX":
+                value = value.split()[-1].rstrip(".") if value else ""
+            elif not is_ip(value):
+                continue
+            if value and value not in found:
+                found.append(value)
+        return found
+    return []
+
+
+def public_dns(host: str, *, timeout: float = 8.0, log: Logger | None = None, urls: Iterable[str] = PUBLIC_DNS) -> list[str]:
+    """The domain's IPv4 addresses as public DNS (not this server's resolver) sees them."""
+    return _doh(host, "A", timeout=timeout, log=log, urls=urls)
+
+
+# Names that often still point to the old host after the website was moved:
+# mail and control-panel addresses usually stay with the old hosting account.
+OLD_HOST_NAMES = ("", "www.", "mail.", "webmail.", "ftp.", "cpanel.", "smtp.", "imap.")
+
+
+def old_host_candidates(host: str, *, timeout: float = 8.0, log: Logger | None = None, urls: Iterable[str] = PUBLIC_DNS) -> list[tuple[str, str]]:
+    """(IPv4 address, the name that pointed there) from public DNS: the domain, its
+    www form, its mail and panel names, and its mail servers (MX)."""
+    bare = host[4:] if host.startswith("www.") else host
+    names = [prefix + bare for prefix in OLD_HOST_NAMES]
+    names += [mx for mx in _doh(bare, "MX", timeout=timeout, log=log, urls=urls) if mx.endswith(bare)]
+    found: list[tuple[str, str]] = []
+    for name in dict.fromkeys(names):
+        for ip in _doh(name, "A", timeout=timeout, log=log, urls=urls):
+            if ip not in [item[0] for item in found]:
+                found.append((ip, name))
     return found
 
 
@@ -210,6 +244,8 @@ class Probe:
     error: str = ""
     redirect: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+    own_site: bool = True  # the WordPress there links to this domain, not another one
+    links_to: str = ""  # the domain it links to instead
 
 
 def probe(url: str, ip: str | None, *, path: str = "/wp-login.php", timeout: float = 15.0, verify: bool = True) -> Probe:
@@ -248,7 +284,16 @@ def probe(url: str, ip: str | None, *, path: str = "/wp-login.php", timeout: flo
         "wp-content" in body or "wp-includes" in body or 'name="log"' in body or "user_login" in body
         or "wp-login.php" in location or "wordpress_test_cookie" in headers.get("set-cookie", "")
     )
-    return Probe(True, wordpress=wordpress, status=response.status, redirect=location, headers=headers)
+    # A server can answer for any name with its default site. The original
+    # site's own pages link to its own domain (home link, REST API link).
+    names = name_variants(host.lower())
+    linked = [m.lower() for m in re.findall(r'https?:(?:\\?/){2}([a-z0-9.-]+\.[a-z]{2,})', body + " " + location, re.I)]
+    own = any(name in linked for name in names)
+    others = [name for name in linked if name not in names and not name.endswith(("wordpress.org", "w.org", "gravatar.com", "googleapis.com", "gstatic.com"))]
+    return Probe(
+        True, wordpress=wordpress, status=response.status, redirect=location, headers=headers,
+        own_site=own or not wordpress or not linked, links_to="" if own else (others[0] if others else ""),
+    )
 
 
 def folder_serves_address(folder: Path, folder_url: str, ip: str | None = None, *, timeout: float = 8.0, ports: tuple[tuple[str, int], ...] = (("http", 80), ("https", 443))) -> bool:

@@ -1,6 +1,6 @@
 
   ╭─────────────────────────────────────────────────╮
-  │  wpmigrate 1.6.6                                │
+  │  wpmigrate 1.6.8                                │
   │  Let's move your WordPress site to this server  │
   ╰─────────────────────────────────────────────────╯
   Just answer a few questions and I'll do the rest. You can stop any time with
@@ -85,8 +85,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,186 files · 5s
-  ✓ The database is copied over (180.3 KB).
+  ✓ Copying files  189 MB · 4,186 files · 6s
+  ✓ The database is copied over (181.4 KB).
 
  ◆ Setting up its new home
 
@@ -142,7 +142,7 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (28s)
+  ✓ All done! Your site has been copied.  (32s)
 
   • Your copy lives in /home/wpuser/www/src-a.test/public_html and uses the
     address https://src-a.test.
@@ -161,12 +161,12 @@
     that must not happen twice.
   • Plugins: wpm-test-cache was already installed and active;
     wpm-test-security was already installed; now active.
-  • Where the time went: installing plugins 7s, copying the files 7s.
+  • Where the time went: copying the files 8s, installing plugins 7s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 
-  To see the copy before you switch DNS, add this line to the hosts file on
-  your computer:
+  I could not work out this server's IP address. Run dig +short $(hostname)
+  here, or look in your hosting panel, and put it at the start of this line:
 
-      172.30.0.20 src-a.test www.src-a.test
+      <this server's IP> src-a.test www.src-a.test
 
 [drive] exit code: 0

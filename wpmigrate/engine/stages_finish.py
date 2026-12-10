@@ -182,21 +182,17 @@ def _hosts_entry(ctx: Context, folder: Path, new_url: str) -> dict:
     else:
         ctx.info("Finding this server's IP address...")
         candidates = dest.server_ip_candidates(ctx.system)
+    # Niko's rule: the line's IP is always this server's own (dig +short
+    # $(hostname)), never an address the domain resolves to, and never the old
+    # server's. 1.6.6 broke this by also trying where the domain resolves.
     old_ip = state.get("source_ip")
-    if not ctx.options.server_ip:
-        # Where this server itself sends the domain is often this server too;
-        # the check below proves it either way.
-        for ip in pinning.resolve_all(pinning.host_of(new_url)):
-            if ip not in candidates and ":" not in ip:
-                candidates.append(ip)
     candidates = [ip for ip in candidates if ip != old_ip]
 
     def serves_copy(ip: str) -> bool:
-        # A random file put in the copy's folder must come back from that IP.
-        # (A WordPress answer alone could also come from the old server.)
+        # Best proof: a random file put in the copy's folder comes back from that IP.
         if folder.is_dir() and pinning.folder_serves_address(folder, new_url, ip):
             return True
-        return not folder.is_dir() and dest.serves_site(ip, new_url)
+        return dest.serves_site(ip, new_url)
 
     confirmed = next((ip for ip in candidates[:6] if serves_copy(ip)), None)
     ip = confirmed or (candidates[0] if candidates else None)

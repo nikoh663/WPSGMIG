@@ -1,0 +1,94 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.6.8                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? Which site would you like to copy?
+    Type its address, for example https://example.com
+  › https://src-b.test
+
+  ? What is your admin username (or e-mail) on that site?
+    The one you use to sign in at wp-admin.
+  › admin
+
+  ? And the password for "admin"?
+    It is not shown while you type.
+  › 
+
+  ? What address should the copy use?
+    Press Enter to keep the same address. You can point the domain to this
+    server afterwards.
+    Press Enter for https://src-b.test
+  › 
+
+  Before I log in: src-b.test leads back to this server right now, not to your
+  original site. That usually means the domain already points here, or this
+  server's own DNS thinks it does. No problem at all: I just need the old
+  server's IP address, and I'll talk to it directly, still using the name
+  src-b.test so HTTPS works as usual. Nothing on your domain's DNS needs to
+  change.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 
+  ! I need the old server's IP address to go on (it looks like 203.0.113.10).
+    Let's try that again.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 172.30.0.31
+  ! The server at 172.30.0.31 answers with a different WordPress site
+    (src-a.test), not src-b.test. It is probably not the server your site is
+    on. Let's try that again.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 172.30.0.32
+  ✓ Got it. I checked 172.30.0.32: it is not this server, it has a valid HTTPS
+    certificate for src-b.test, and a WordPress site answers there. I'll reach
+    your original site there.
+
+[drive] on screen at this moment: Got it
+
+[drive] sending SIGINT to the tool (simulating an interruption)
+
+ ◆ Getting connected
+  ✓ Using PHP 8.3.6 at /usr/bin/php.
+  ✓ Everything needed is in place.
+  ✓ Signed in to your original site.
+  ! Your original site does not allow installing plugins from wp-admin (plugin
+    and theme installation is switched off in its configuration).
+
+──────────────────────────────────────────────────────────────────────────────
+Please finish these steps on your original site yourself:
+
+1. Open https://src-b.test/wp-admin/ in your browser and log in as an
+   administrator.
+2. In the left menu choose Plugins → Add New Plugin (Add New on older sites).
+3. Type Reprint in the search box. On the Reprint plugin by WordPress
+   Contributors, click Install Now, then Activate.
+   If the site does not allow installing plugins, ask your host or developer
+   to install the Reprint plugin, then continue below.
+4. In the left menu choose Tools → Reprint Server.
+5. Under "Authorize a client to copy this site", click into the Migration
+   Token box and paste the token shown below.
+6. Click Authorize client. The page should then say "Client authorized".
+7. If the screen shows a Connection token box instead: click Generate new
+   token, then Save connection token, then click the eye icon to show it and
+   copy it. You will paste it here.
+
+Migration Token (copy all of it):
+
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA5JB2PS9W2LBCypwk0X+YZO+/QB2tud1+NfXz3G98mfoA6+PXA1I7qw9DPRHX0aipyfjnmFtp5ucFtYHRx4DWZ0t0qrv7eCnDmVLhFRtnuwKndVYmYKDGbzEoLgHFvO50GVJb7ZnubBUZeZoLnYkSpE96PPicHBN2/6tAPFu1zAm154qOzuFvgmgsRWW1KJ/cUvcilk0jkG2f6wcbzh3WNNARb/rbMBB2pHTYMBU9GwnCCWQ/BUbNRHQxB1K2LxUXVHok7/nx+GD9FDoA4kLmJ9L9kL3d5uyxaQK0vG3zAxvZ1ywQxV+GZIRVNzFnuWh+6txB1xBOQUdJFktCUqdh/9P3yFpHhhDzY6xOhfLK1nt0pGsGPA6382zgpu5BgJxuVDY4fosuSHKEtIKVJywrCJhgQw9loNv81HYD0wXg9dOFrJ15Vu53FX96I5mXLqWJn9i14SwasENZrAmbrJbNNdz7cXKChHxnW02DuQsxJn+2mhmGgBEd1vV4TNL7AhFnAgMBAAE=
+──────────────────────────────────────────────────────────────────────────────
+
+  ? Press Enter when the page says "Client authorized". If it asked for a
+    connection token, paste that token and press Enter (it is not shown).
