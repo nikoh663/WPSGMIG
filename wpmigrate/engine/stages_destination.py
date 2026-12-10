@@ -797,6 +797,16 @@ def _fix_rewrite_rules(ctx: Context, folder: Path) -> None:
         ctx.info(f"Adjusted .htaccess so links work under {path}.")
 
 
+# A list saved before this marker came from the old "ask once and remember"
+# design (often [] or "none"); such a list is not a decision about the
+# built-in plugins, so it is asked again.
+PLUGINS_DECISION = "1.4.4"
+
+
+def _plugins_decided(state) -> bool:
+    return state.get("plugins_wanted") is not None and state.get("plugins_decided_by") == PLUGINS_DECISION
+
+
 def choose_plugins(ctx: Context) -> None:
     """Which plugins to install on the copy once it works.
 
@@ -806,7 +816,7 @@ def choose_plugins(ctx: Context) -> None:
     an unattended run installs the built-in list.
     """
     state = ctx.st
-    if state.get("plugins_wanted") is not None:
+    if _plugins_decided(state):
         return
     if ctx.options.install_plugins_given:
         plugins = list(ctx.options.install_plugins)
@@ -821,7 +831,7 @@ def choose_plugins(ctx: Context) -> None:
             if not keep:
                 plugins = []
                 ctx.info("Fine, I will not install any plugins on the copy.")
-    state.set("plugins_wanted", plugins)
+    state.update({"plugins_wanted": plugins, "plugins_decided_by": PLUGINS_DECISION})
     if plugins and ctx.options.install_plugins_given:
         ctx.info(f"Once the copy works I will install and activate {', '.join(_plugin_name(plugin) for plugin in plugins)}.")
 
@@ -850,10 +860,13 @@ def _install_plugins(ctx: Context, folder: Path) -> None:
     undo the copy, which already works: the command to retry is printed.
     """
     state = ctx.st
+    if state.get("plugin_results"):
+        return
+    if not _plugins_decided(state):
+        # Continuing an attempt started on an older version: decide now.
+        choose_plugins(ctx)
     plugins = state.get("plugins_wanted")
-    if plugins is None:
-        plugins = list(ctx.options.install_plugins) if ctx.options.install_plugins_given else list(constants.DEFAULT_PLUGINS)
-    if not plugins or state.get("plugin_results"):
+    if not plugins:
         return
     ctx.info(f"Installing {', '.join(_plugin_name(plugin) for plugin in plugins)}...")
     with ctx.timed("installing plugins"):

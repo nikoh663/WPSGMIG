@@ -54,7 +54,7 @@ answers the way a person would. The full output of each run is in
 Extra runs for the layout decision: `10-layout-link.txt` (symlinks: 403,
 removed from the tool) and `11-layout-copy.txt` (copy: works, no symlinks).
 
-Unit tests: 100 pass on Python 3.13 and on Python 3.10. A 422 MB generated dump in the transfer engine's format is prepared in about 4 seconds.
+Unit tests: 103 pass on Python 3.13 and on Python 3.10. A 422 MB generated dump in the transfer engine's format is prepared in about 4 seconds.
 
 ## Bugs found and fixed during testing
 

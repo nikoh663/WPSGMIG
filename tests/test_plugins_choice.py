@@ -49,6 +49,37 @@ class ChoosePluginsTests(unittest.TestCase):
         self.assertEqual(ctx.st["plugins_wanted"], [])
         self.assertEqual(ctx.prompter.asked, [])
 
+    def test_list_saved_by_an_older_version_is_decided_again(self):
+        ctx, _ = make_ctx()
+        ctx.st["plugins_wanted"] = []
+        choose_plugins(ctx)
+        self.assertEqual(ctx.st["plugins_wanted"], list(constants.DEFAULT_PLUGINS))
+        self.assertEqual(ctx.prompter.asked, ["install_default_plugins"])
+
+    def test_current_decision_is_kept(self):
+        ctx, _ = make_ctx({"install_default_plugins": False})
+        choose_plugins(ctx)
+        ctx.prompter.asked.clear()
+        choose_plugins(ctx)
+        self.assertEqual(ctx.st["plugins_wanted"], [])
+        self.assertEqual(ctx.prompter.asked, [])
+
+    def test_continued_attempt_from_older_version_installs_the_standard_list(self):
+        from pathlib import Path
+        from unittest import mock
+        from wpmigrate.engine import stages_destination
+        ctx, messages = make_ctx()
+        ctx.st["plugins_wanted"] = []  # saved by 1.4.1 or earlier
+        ctx.timed = lambda label: mock.MagicMock()
+        tried = []
+        def no_cli(ctx):
+            tried.append(True)
+            raise stages_destination.DestinationFailed("no WP-CLI here", "none")
+        with mock.patch.object(stages_destination, "wp_cli", no_cli):
+            stages_destination._install_plugins(ctx, Path("/nowhere"))
+        self.assertTrue(tried)
+        self.assertEqual([r["plugin"] for r in ctx.st["plugin_results"]], list(constants.DEFAULT_PLUGINS))
+
 
 if __name__ == "__main__":
     unittest.main()
