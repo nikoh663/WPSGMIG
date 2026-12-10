@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping
 
 from wpmigrate import constants
 from wpmigrate.engine.errors import MigrationError
+from wpmigrate.engine.pinning import pinned_handlers
 
 Logger = Callable[[str], None]
 
@@ -117,6 +118,7 @@ class HttpClient:
         log: Logger | None = None,
         sleep: Callable[[float], None] = time.sleep,
         timeout: float = 60.0,
+        pins: Mapping[str, str] | None = None,
     ) -> None:
         self.user_agent = user_agent
         self.allow_http = allow_http
@@ -136,9 +138,13 @@ class HttpClient:
         context = ssl.create_default_context()
         context.check_hostname = True
         context.verify_mode = ssl.CERT_REQUIRED
+        # With pins, the original site's names are dialled at a fixed IP (its
+        # domain already points elsewhere); the name still goes in Host and SNI.
+        self.pins = dict(pins or {})
+        transport: list[Any] = pinned_handlers(self.pins, context) if self.pins else [urllib.request.HTTPSHandler(context=context)]
         self._opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(self.jar),
-            urllib.request.HTTPSHandler(context=context),
+            *transport,
             _NoRedirect(),
             _KeepErrors(),
         )

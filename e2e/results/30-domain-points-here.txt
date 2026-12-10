@@ -1,0 +1,163 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.6.3                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? Which site would you like to copy?
+    Type its address, for example https://example.com
+  › https://src-a.test
+
+  ? What is your admin username (or e-mail) on that site?
+    The one you use to sign in at wp-admin.
+  › admin
+
+  ? And the password for "admin"?
+    It is not shown while you type.
+  › 
+
+  ? What address should the copy use?
+    Press Enter to keep the same address. You can point the domain to this
+    server afterwards.
+    Press Enter for https://src-a.test
+  › 
+
+  Before I log in: src-a.test leads back to this server right now, not to your
+  original site. That usually means the domain already points here, or this
+  server's own DNS thinks it does. No problem at all: I just need the old
+  server's IP address, and I'll talk to it directly, still using the name
+  src-a.test so HTTPS works as usual. Nothing on your domain's DNS needs to
+  change.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 172.30.0.20
+  ! The server at 172.30.0.20 answered for src-a.test (HTTP 404), but I don't
+    see a WordPress site there. Let's try that again.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 172.30.0.31
+  ✓ Got it. I'll reach your original site at 172.30.0.31.
+
+ ◆ Getting connected
+  ✓ Using PHP 8.3.6 at /usr/bin/php.
+  ✓ Everything needed is in place.
+  ✓ Signed in to your original site.
+  ✓ Added a small helper plugin to your original site (it is removed again at
+    the end).
+  ✓ Your original site and this server are now connected.
+
+ ◆ Copying your site
+  ✓ Found WordPress 7.2 running on PHP 8.2.36.
+  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,190 files) and
+    336.0 KB of database (13 tables).
+
+  Where the space goes:
+      138.5 MB  WordPress itself
+       57.2 MB  uploads (media)
+       17.0 MB  themes
+        9.5 MB  other files
+
+  About 49.1 MB more on your original site is not part of the copy: backup
+  archives made by backup plugins, plus cache and log files. I can see backup
+  folders from All-in-One WP Migration. These cannot be brought along, so if
+  you need one of those backups, download it from the plugin's own screen.
+  They stay untouched on your original site.
+
+  I also found a few things that look like leftover backups:
+     1.   23.8 MB  old-site-backup.zip  (a large archive)
+     2.    5.7 MB  wp-content/backups/  (a backup folder)
+     3.    3.8 MB  wp-content/ai1wm-backups/renamed-export.zip
+     4.  976.6 KB  db-dump.sql  (a database dump)
+
+  ? Would you like any of these copied too?
+    1. No, leave them all out. That saves 34.3 MB.  (default)
+    2. Yes, copy all of them.
+    3. Let me pick which ones to copy.
+  › Type a number [1]: 
+  ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
+    original site.
+  ✓ Copying files  189 MB · 4,186 files · 7s
+  ✓ The database is copied over (179.2 KB).
+
+ ◆ Setting up its new home
+
+  ? Which folder should the copy go in?
+    You can also type a subfolder name such as blog, or a full path.
+    Press Enter for /home/wpuser/www/src-a.test/public_html
+  › 
+
+  Next, the database for the copy. If you do not have one yet, create an empty
+  database and a user for it in your hosting panel first.
+
+  ? Database name
+  › site_new
+
+  ? Database user
+  › site_new
+
+  ? Database password
+    It is not shown while you type.
+  › 
+  ✓ Connected to the database site_new (MySQL 10.11.20-MariaDB-ubu2204).
+
+  ? Ready to import into the database site_new? Any tables that start with wp_
+    will be replaced.
+  › [y/N] y
+
+ ◆ Putting everything in place
+  ✓ The database file fits this server as it is.
+  ✓ Importing the database  0.2 MB · 44 queries · 0s
+  ✓ The files are in place in /home/wpuser/www/src-a.test/public_html.
+  ✓ Connected the copy to its database (wp-config.php).
+  ✓ WordPress starts up fine in its new home.
+  ! The old site ran on PHP 8.2, but here it is PHP 8.3 (from the command-line
+    PHP on this server (the website may use a different version; check your
+    hosting panel)). Older plugins and themes can break on a different PHP
+    version. If something looks wrong, choose the same PHP version in your
+    hosting panel.
+
+ ◆ Finishing up
+
+  ? The copy is finished. Shall I tidy up your original site now? (This
+    disconnects this server from it and removes the helper plugin.)
+  › [Y/n] 
+  ✓ Disconnected this server from your original site.
+  ✓ Removed the helper plugin from your original site.
+  ✓ Cleaned up the temporary download and sign-in files.
+  ✓ Removed the working files.
+
+  ✓ All done! Your site has been copied.  (22s)
+
+  • Your copy lives in /home/wpuser/www/src-a.test/public_html and uses the
+    address https://src-a.test.
+  • Its database is site_new on 172.30.0.12.
+  • This server already sends src-a.test to itself, so the copy is what you
+    see from here. Visitors may still reach the old server at 172.30.0.31
+    until the domain's public DNS points to this hosting account everywhere.
+    To preview the copy from your computer, use the hosts-file line below (and
+    remove the old one that points to the old server).
+  • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
+    your original site.
+  • Have a look around: the home page, a few posts and pages, images, the
+    admin login, contact forms, and any shop checkout.
+  • Good to know: the copy is a real, working site. It can send e-mails (to
+    customers too), take payments and run scheduled tasks. Switch off anything
+    that must not happen twice.
+  • No plugins were installed on the copy (none were chosen).
+  • Where the time went: copying the files 8s.
+  • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
+
+  I could not work out this server's IP address. Run dig +short $(hostname)
+  here, or look in your hosting panel, and put it at the start of this line:
+
+      <this server's IP> src-a.test www.src-a.test
+
+[drive] exit code: 0

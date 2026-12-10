@@ -140,5 +140,165 @@ class ResumeTests(unittest.TestCase):
             self.assertEqual(json.loads(text)["data"]["admin_user"], "admin")
 
 
+class FreshStartTests(unittest.TestCase):
+    """Starting over forgets the earlier attempt but nothing outside the tool's own folder."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _context(self, answers, **options):
+        system = LocalSystem()
+        system.home = lambda: self.home  # type: ignore[method-assign]
+        values = {"source_url": "https://example.com", "admin_user": "admin", "new_site_url": "https://example.com", "start_dir": self.home}
+        values.update(options)
+        return Context(system=system, prompter=ScriptedPrompter(answers), sink=EventList(), options=Options(**values), secrets=Secrets("pw", "dbpw"), redactor=Redactor())
+
+    def _stages(self, fail_at=None):
+        def make(name):
+            def stage(ctx):
+                self.calls.append(name)
+                if name == "plugin":
+                    ctx.st.update({"plugin_installed_by_tool": bool(ctx.st.get("plugin_installed_by_tool", False)) or not ctx.st.get("earlier_key_ids")})
+                if name == "authorize":
+                    ctx.st.update({"authorized": True, "auth_scheme": "key", "key_id": "k1", "enrolled_key_id": "k1"})
+                if name == "destination":
+                    ctx.st.update({"dest_folder": str(self.home / "site")})
+                    ctx.st.record_destructive("other_files", action="backup", backup=str(ctx.p.backups / "b1"), entries=["x"])
+                    (ctx.p.backups / "b1").mkdir(parents=True, exist_ok=True)
+                    (ctx.p.download / "file").write_text("downloaded")
+                    (ctx.p.tools / "reprint.phar").write_text("phar")
+                if name == fail_at:
+                    from wpmigrate.engine.errors import DestinationFailed
+                    raise DestinationFailed("boom", "again")
+            return stage
+        stages = [(name, name, make(name)) for name in runner_module.STAGE_NAMES]
+        stages[0] = ("collect", "collect", runner_module.stage_collect)
+        return stages
+
+    def _fail_once(self):
+        with mock.patch.object(runner_module, "STAGES", self._stages(fail_at="deploy")):
+            ctx = self._context({})
+            self.assertEqual(runner_module.Engine(ctx).run(), 13)
+        self.calls.clear()
+        return ctx.p
+
+    def _run_again(self, answers, **options):
+        with mock.patch.object(runner_module, "STAGES", self._stages()):
+            ctx = self._context(answers, **options)
+            code = runner_module.Engine(ctx).run()
+        return ctx, code
+
+    def test_continue_is_the_default(self):
+        self._fail_once()
+        ctx, code = self._run_again({})
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls, ["deploy", "cleanup_source", "summary"])
+
+    def test_fresh_option_starts_from_the_beginning(self):
+        paths = self._fail_once()
+        ctx, code = self._run_again({}, fresh=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls, ["requirements", "login", "plugin", "authorize", "download", "destination", "deploy", "cleanup_source", "summary"])
+        self.assertNotIn("continue_or_fresh", ctx.prompter.asked)
+        # The earlier attempt's progress is set aside, not reused.
+        self.assertEqual(len(list(paths.root.glob("state-abandoned-*.json"))), 1)
+        # Backups of moved files and the log are kept.
+        self.assertTrue((paths.backups / "b1").is_dir())
+        self.assertTrue(paths.log_file.exists())
+        notes = " ".join(event.message for event in ctx.sink.events)
+        self.assertIn("Starting fresh", notes)
+        self.assertIn("moved to " + str(paths.backups / "b1"), notes)
+
+    def test_fresh_removes_download_and_tools(self):
+        paths = self._fail_once()
+        self.assertTrue((paths.download / "file").exists())
+        with mock.patch.object(runner_module, "STAGES", self._stages(fail_at="requirements")):
+            ctx = self._context({}, fresh=True)
+            runner_module.Engine(ctx).run()
+        self.assertFalse((paths.download / "file").exists())
+        self.assertFalse((paths.tools / "reprint.phar").exists())
+
+    def test_fresh_chosen_when_asked(self):
+        self._fail_once()
+        ctx, code = self._run_again({"continue_or_fresh": "fresh"})
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls[0], "requirements")
+        self.assertEqual(len(self.calls), 9)
+
+    def test_fresh_remembers_what_to_tidy_on_the_source(self):
+        self._fail_once()
+        ctx, _ = self._run_again({}, fresh=True)
+        # The helper plugin came from the first attempt; the old token must be removed too.
+        self.assertTrue(ctx.st.get("plugin_installed_by_tool"))
+        self.assertEqual(ctx.st.get("earlier_key_ids"), ["k1"])
+
+    def test_previous_run_from_this_folder(self):
+        self._fail_once()
+        ctx, code = self._run_again({"previous_run": "fresh"}, source_url=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls[0], "requirements")
+        self.assertEqual(ctx.st.get("source_url"), "https://example.com")
+
+    def test_fresh_without_address_suggests_the_earlier_site(self):
+        self._fail_once()
+        ctx, code = self._run_again({}, source_url=None, fresh=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(ctx.st.get("source_url"), "https://example.com")
+        self.assertEqual(self.calls[0], "requirements")
+
+    def test_fresh_with_damaged_state_file(self):
+        paths = self._fail_once()
+        paths.state_file.write_text("{not json")
+        ctx, code = self._run_again({}, fresh=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(list(paths.root.glob("state-damaged-*.json"))), 1)
+
+    def _leave_half_copy(self, paths, existing_action, **destructive):
+        site = self.home / "site"
+        (site / "wp-admin").mkdir(parents=True, exist_ok=True)
+        (site / "wp-config.php").write_text("<?php")
+        (site / "google1234.html").write_text("verify")
+        data = json.loads(paths.state_file.read_text())
+        data["data"]["existing_action"] = existing_action
+        data["destructive"].update(destructive)
+        paths.state_file.write_text(json.dumps(data))
+        return site
+
+    def test_fresh_offers_to_remove_the_unfinished_copy(self):
+        paths = self._fail_once()
+        site = self._leave_half_copy(paths, "none")
+        ctx, code = self._run_again({"continue_or_fresh": "fresh", "clear_earlier_copy": "remove"})
+        self.assertEqual(code, 0)
+        self.assertIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertFalse((site / "wp-admin").exists())
+        self.assertFalse((site / "wp-config.php").exists())
+        self.assertTrue((site / "google1234.html").exists())
+
+    def test_unfinished_copy_left_when_not_wanted(self):
+        paths = self._fail_once()
+        site = self._leave_half_copy(paths, "keep", old_site_moved={"done": True, "source": "a", "target": "b"})
+        ctx, code = self._run_again({"continue_or_fresh": "fresh"})
+        self.assertIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertTrue((site / "wp-admin").exists())
+
+    def test_never_offers_to_remove_a_site_that_was_there_before(self):
+        paths = self._fail_once()
+        # The old site was to be kept, but it had not been moved yet: what is there is still the old site.
+        site = self._leave_half_copy(paths, "keep")
+        ctx, code = self._run_again({"continue_or_fresh": "fresh"})
+        self.assertNotIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertTrue((site / "wp-admin").exists())
+
+    def test_nothing_to_forget_on_first_run(self):
+        ctx, code = self._run_again({}, fresh=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(list(ctx.p.root.glob("state-*.json")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

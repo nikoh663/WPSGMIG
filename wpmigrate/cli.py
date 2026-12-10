@@ -194,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--other-files", choices=("backup", "with_old", "move", "remove", "leave"), help="what to do with non-WordPress files in the folder (with_old: move them along with a kept old site; move: to --other-files-folder)")
     add("--install-plugins", metavar="LIST", help="instead of the standard plugins: plugins to install and activate once the copy works, comma separated (slugs, .zip files or https:// .zip addresses)")
     add("--server-ip", metavar="IP", help="this server's IP address for the hosts-file line (found automatically when not given)")
+    add("--source-ip", metavar="IP", help="the IP address of the server your original site is on, for when its domain already points to this server (asked for when needed)")
     add("--other-files-folder", metavar="PATH", help="where --other-files move puts them")
     add("--skip-backups", choices=("yes", "no"), help="leave leftover backups out of the copy (yes, the default) or copy all of them (no)")
     add("--cleanup-source", choices=("yes", "no"), help="remove the plugin and this server's access from the source at the end (default: yes)")
@@ -205,7 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("--keep-downloads", action="store_true", help="keep the downloaded database file and login cookies at the end")
     add("--file-layout", choices=("move", "copy"), help="move the downloaded files into the folder (default, fast) or copy them (needs twice the space)")
     add("--non-interactive", action="store_true", help="never ask; stop if an answer is missing")
-    add("--resume", choices=("yes", "no"), help="continue an unfinished copy started from this folder")
+    add("--resume", choices=("yes", "no"), help="continue an unfinished copy started from this folder (yes), or copy a different site (no)")
+    add("--fresh", action="store_true", help="start again from the very beginning and forget everything from an earlier, unfinished attempt (answers, progress, download)")
     return parser
 
 
@@ -214,10 +216,10 @@ _ENV_KEYS = {
     "existing_site": "WPMIGRATE_EXISTING_SITE", "confirm_domain": "WPMIGRATE_CONFIRM_DOMAIN", "old_site_folder": "WPMIGRATE_OLD_SITE_FOLDER",
     "db_host": "WPMIGRATE_DB_HOST", "db_name": "WPMIGRATE_DB_NAME", "db_user": "WPMIGRATE_DB_USER", "other_files": "WPMIGRATE_OTHER_FILES",
     "cleanup_source": "WPMIGRATE_CLEANUP_SOURCE", "php": "WPMIGRATE_PHP", "reprint_phar": "WPMIGRATE_REPRINT_PHAR",
-    "user_agent": "WPMIGRATE_USER_AGENT", "file_layout": "WPMIGRATE_FILE_LAYOUT", "reuse_old_db": "WPMIGRATE_REUSE_OLD_DB", "skip_backups": "WPMIGRATE_SKIP_BACKUPS", "install_plugins": "WPMIGRATE_INSTALL_PLUGINS", "server_ip": "WPMIGRATE_SERVER_IP", "db_file": "WPMIGRATE_DB_FILE", "resume": "WPMIGRATE_RESUME",
+    "user_agent": "WPMIGRATE_USER_AGENT", "file_layout": "WPMIGRATE_FILE_LAYOUT", "reuse_old_db": "WPMIGRATE_REUSE_OLD_DB", "skip_backups": "WPMIGRATE_SKIP_BACKUPS", "install_plugins": "WPMIGRATE_INSTALL_PLUGINS", "server_ip": "WPMIGRATE_SERVER_IP", "source_ip": "WPMIGRATE_SOURCE_IP", "db_file": "WPMIGRATE_DB_FILE", "resume": "WPMIGRATE_RESUME",
 }
 _ENV_FLAGS = {"allow_http": "WPMIGRATE_ALLOW_HTTP", "keep_downloads": "WPMIGRATE_KEEP_DOWNLOADS", "manual": "WPMIGRATE_MANUAL",
-              "non_interactive": "WPMIGRATE_NON_INTERACTIVE", "replace_tables": "WPMIGRATE_REPLACE_TABLES", "subdomain_ready": "WPMIGRATE_SUBDOMAIN_READY"}
+              "non_interactive": "WPMIGRATE_NON_INTERACTIVE", "replace_tables": "WPMIGRATE_REPLACE_TABLES", "subdomain_ready": "WPMIGRATE_SUBDOMAIN_READY", "fresh": "WPMIGRATE_FRESH"}
 
 
 def apply_environment(args: argparse.Namespace, environ: dict[str, str]) -> None:
@@ -252,7 +254,9 @@ def presets_from(args: argparse.Namespace) -> dict[str, Any]:
     if args.skip_backups:
         presets["copy_extra_files"] = "none" if args.skip_backups == "yes" else "all"
     if args.resume:
-        presets["resume"] = args.resume == "yes"
+        presets["previous_run"] = "continue" if args.resume == "yes" else "other"
+        if args.resume == "yes":
+            presets["continue_or_fresh"] = "continue"
     if args.non_interactive:
         presets.setdefault("create_dest_folder", True)
         presets.setdefault("copy_again", True)
@@ -283,6 +287,13 @@ def main(argv: list[str] | None = None) -> int:
             ipaddress.ip_address(args.server_ip)
         except ValueError:
             parser.error(f"--server-ip: {args.server_ip} is not an IP address")
+    if args.source_ip:
+        from wpmigrate.engine.pinning import clean_ip
+        if clean_ip(args.source_ip) is None:
+            parser.error(f"--source-ip: {args.source_ip} is not an IP address")
+        args.source_ip = clean_ip(args.source_ip)
+    if args.fresh and args.resume == "yes":
+        parser.error("--fresh and --resume yes contradict each other: choose one")
     if args.db_file and not Path(os.path.expanduser(args.db_file)).is_file():
         parser.error(f"--db-file: there is no file at {args.db_file}")
     try:
@@ -315,7 +326,9 @@ def main(argv: list[str] | None = None) -> int:
         install_plugins=tuple(install_plugins),
         install_plugins_given=bool(args.install_plugins),
         server_ip=args.server_ip,
+        source_ip=args.source_ip,
         db_file=Path(os.path.expanduser(args.db_file)).resolve() if args.db_file else None,
+        fresh=bool(args.fresh),
     )
     system = LocalSystem()
     ctx = Context(system=system, prompter=prompter, sink=renderer, options=options, secrets=secrets, redactor=redactor)
@@ -342,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
     renderer.end_live()
     if ctx.paths is not None and code != 0:
         renderer.hint(f"  A detailed log is in {ctx.paths.log_file}")
+        if code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
+            renderer.hint("  Run me again to pick up where I stopped, or with --fresh to start again from the very beginning.")
     if terminal.detached:
         # The terminal is gone; make sure the final flush cannot fail.
         devnull = os.open(os.devnull, os.O_WRONLY)

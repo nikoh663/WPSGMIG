@@ -14,8 +14,10 @@ from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import AuthorizationNeeded, Cancelled, LoginFailed, MigrationError, RequirementsFailed, SourceStepFailed
 from wpmigrate.engine.events import Status
 from wpmigrate.engine.http import HttpClient
-from wpmigrate.engine.prompts import ConfirmQuestion, NoAnswerAvailable, SecretQuestion, TextQuestion
+from wpmigrate.engine.prompts import Choice, ChoiceQuestion, ConfirmQuestion, NoAnswerAvailable, SecretQuestion, TextQuestion
+from wpmigrate.engine.pinning import pins_for
 from wpmigrate.engine.reprint import ReprintRunner
+from wpmigrate.engine import destination as dest_module
 from wpmigrate.engine.destination import address_for_folder
 from wpmigrate.engine.source import SourceSite, WrongPassword, normalize_site_url, reprint_api_url
 from wpmigrate.engine.state import RunLock, SitePaths, StateStore, site_slug
@@ -36,7 +38,13 @@ def http_client(ctx: Context) -> HttpClient:
         allow_http=ctx.options.allow_http,
         log=ctx.log,
         sleep=ctx.options.sleep,
+        pins=source_pins(ctx),
     )
+
+
+def source_pins(ctx: Context) -> dict[str, str]:
+    """The original site's names and the old server's IP, when its domain points elsewhere."""
+    return pins_for(ctx.st.get("source_url", ""), ctx.st.get("source_ip"))
 
 
 def source_site(ctx: Context) -> SourceSite:
@@ -55,6 +63,7 @@ def reprint_runner(ctx: Context) -> ReprintRunner:
         log=ctx.log,
         insecure=ctx.options.allow_http and ctx.st.get("source_url", "").startswith("http:"),
         sleep=ctx.options.sleep,
+        pins=source_pins(ctx),
     )
     token_file = ctx.p.connection_token_file
     if token_file.exists():
@@ -83,21 +92,134 @@ def open_site_state(ctx: Context, source_url: str) -> None:
     lock = RunLock(ctx.paths)
     lock.acquire()
     ctx.lock = lock
-    ctx.state = StateStore(ctx.paths)
+    try:
+        ctx.state = StateStore(ctx.paths)
+    except MigrationError:
+        if not ctx.options.fresh:
+            raise
+        # Starting fresh anyway: put the damaged file aside and begin empty.
+        ctx.paths.state_file.rename(ctx.paths.root / time.strftime("state-damaged-%Y%m%d-%H%M%S.json"))
+        ctx.state = StateStore(ctx.paths)
     ctx.log(f"--- run started in {ctx.options.start_dir} for {source_url}")
 
 
-def start_over(ctx: Context) -> StateStore:
-    """Forget a finished copy so the same site can be copied again."""
+def _source_leftovers(old: StateStore) -> dict:
+    """What an earlier attempt left on the original site that the next run must tidy up.
+
+    Without this, starting over would forget that the helper plugin was added
+    by this tool, and that an earlier Migration Token still grants access.
+    """
+    if old.get("source_cleanup") == "done":
+        return {}
+    carry: dict = {}
+    if old.get("plugin_installed_by_tool"):
+        carry["plugin_installed_by_tool"] = True
+    keys = [str(key) for key in (old.get("earlier_key_ids") or [])]
+    if old.get("authorized") and old.get("auth_scheme", "key") == "key":
+        key = old.get("enrolled_key_id") or old.get("key_id")
+        if key and str(key) not in keys:
+            keys.append(str(key))
+    if keys:
+        carry["earlier_key_ids"] = keys
+    return carry
+
+
+def earlier_changes(old: StateStore) -> list[str]:
+    """Plain-language list of what an earlier attempt already changed on this server."""
+    done = old.data.get("destructive", {})
+    lines: list[str] = []
+    moved = done.get("old_site_moved")
+    if moved:
+        lines.append(f"The site that was in {moved.get('source')} was moved to {moved.get('target')}" + ("." if moved.get("done") else " (the move did not finish)."))
+    removed = done.get("existing_site_removed")
+    if removed:
+        lines.append(f"The site that was in {removed.get('folder')} was removed.")
+    other = done.get("other_files")
+    if other:
+        action = other.get("action")
+        if action == "backup" and other.get("backup"):
+            lines.append(f"Other files from the site's folder were moved to {other.get('backup')}.")
+        elif action == "move" and other.get("target"):
+            lines.append(f"Other files from the site's folder were moved to {other.get('target')}.")
+        elif action == "remove":
+            lines.append("Other files in the site's folder were removed.")
+    tables = done.get("tables_replaced")
+    if tables:
+        lines.append(f"The database {tables.get('database')} was filled with the copy. The new import will replace those tables.")
+    return lines
+
+
+def unfinished_copy(ctx: Context, old: StateStore) -> tuple[Path, list[str]] | None:
+    """The folder and the WordPress files an earlier attempt put there, if they are surely its own.
+
+    Only when the folder had no site before, or the site that was there had
+    been moved away or removed completely, can the WordPress files in it now
+    have come from the copy. Other files (host files, anything else) are never included.
+    """
+    folder = old.get("dest_folder")
+    if not folder or not old.stage_done("destination"):
+        return None
+    action = old.get("existing_action")
+    own = action == "none" or (action == "keep" and old.destructive_done("old_site_moved")) or (
+        action == "remove" and old.destructive_done("existing_site_removed")
+    )
+    if not own:
+        return None
+    exclude = [ctx.p.root] + ([Path(old.get("tool_location"))] if old.get("tool_location") else [])
+    wordpress, _ = dest_module.split_entries(Path(folder), exclude=exclude)
+    return (Path(folder), wordpress) if wordpress else None
+
+
+def offer_to_clear_copy(ctx: Context, found: tuple[Path, list[str]]) -> None:
+    """Ask whether to remove the unfinished copy an earlier attempt left in the site's folder."""
+    folder, entries = found
+    shown = ", ".join(entries[:5]) + (" ..." if len(entries) > 5 else "")
+    choice = ctx.prompter.ask_choice(
+        ChoiceQuestion(
+            "clear_earlier_copy",
+            f"The earlier attempt left an unfinished copy in {folder} ({shown}). Shall I remove it now, so we start with a clean folder?",
+            [
+                Choice("remove", "Yes, remove the unfinished copy. (Other files in the folder stay.)"),
+                Choice("leave", "No, leave it for now. I will ask about it again when we set up the folder."),
+            ],
+            default="leave",
+        )
+    )
+    if choice != "remove":
+        return
+    for name in entries:
+        if (folder / name).exists() or (folder / name).is_symlink():
+            LocalSystem.remove(folder / name)
+    ctx.log(f"removed the earlier attempt's unfinished copy from {folder}: {entries}")
+    ctx.info(f"Removed the unfinished copy from {folder}.")
+
+
+def start_over(ctx: Context, *, fresh: bool = False) -> StateStore:
+    """Forget an earlier copy of this site so it can be copied from the very beginning.
+
+    Only the tool's own private data is forgotten: saved answers and progress,
+    the download, the transfer engine's working folder, login cookies and the
+    downloaded tools. Nothing in the website folder, in the database or on the
+    original site is touched here. Backups of moved files and the log stay.
+    """
     paths = ctx.p
+    old = ctx.st
+    carry = _source_leftovers(old)
     if paths.state_file.exists():
-        paths.state_file.rename(paths.root / time.strftime("state-finished-%Y%m%d-%H%M%S.json"))
-    for leftover in (paths.reprint_state, paths.download, paths.assemble, paths.runtime, paths.cookie_file, paths.connection_token_file):
-        if leftover.exists():
+        label = "abandoned" if fresh else "finished"
+        paths.state_file.rename(paths.root / time.strftime(f"state-{label}-%Y%m%d-%H%M%S.json"))
+    leftovers = [paths.reprint_state, paths.download, paths.assemble, paths.runtime, paths.cookie_file, paths.connection_token_file]
+    if fresh:
+        # A damaged download of the tools could be why the attempt failed.
+        leftovers.append(paths.tools)
+    for leftover in leftovers:
+        if leftover.exists() or leftover.is_symlink():
             LocalSystem.remove(leftover)
     paths.create()
     ctx.state = StateStore(paths)
-    ctx.log("--- starting over: the earlier copy had finished")
+    if carry:
+        ctx.state.update(carry)
+    ctx.log("--- starting over: " + ("forgetting the earlier, unfinished attempt" if fresh else "the earlier copy had finished") + (f" (still to tidy up on the source: {sorted(carry)})" if carry else ""))
     return ctx.state
 
 
@@ -136,23 +258,68 @@ def unfinished_run_for(ctx: Context, start_dir: Path) -> str | None:
 def stage_collect(ctx: Context) -> None:
     """Ask for the source address, the admin account and the new address."""
     source_url = ctx.options.source_url
+    fresh = ctx.options.fresh
+    decided = False
+    previous = None if source_url else unfinished_run_for(ctx, ctx.options.start_dir)
+    if previous and not fresh:
+        choice = ctx.prompter.ask_choice(
+            ChoiceQuestion(
+                "previous_run",
+                f"You started copying {previous} from this folder earlier, and it did not finish. What would you like to do?",
+                [
+                    Choice("continue", "Continue where we left off."),
+                    Choice("fresh", "Start again from the very beginning, and forget everything from the earlier attempt."),
+                    Choice("other", "Copy a different site."),
+                ],
+                default="continue",
+            )
+        )
+        if choice != "other":
+            source_url = previous
+            fresh = choice == "fresh"
+            decided = True
     if not source_url:
-        previous = unfinished_run_for(ctx, ctx.options.start_dir)
-        if previous:
-            resume = ctx.prompter.confirm(ConfirmQuestion("resume", f"You started copying {previous} from this folder earlier. Continue it?", default=True))
-            if resume:
-                source_url = previous
-    if not source_url:
-        source_url = ctx.prompter.ask_text(TextQuestion("source_url", "Which site would you like to copy?", help="Type its address, for example https://example.com"))
+        if fresh and previous:
+            question = TextQuestion("source_url", "Which site would you like to copy?", default=previous, help=f"Press Enter to copy {previous} again from the beginning, or type another address.")
+        else:
+            question = TextQuestion("source_url", "Which site would you like to copy?", help="Type its address, for example https://example.com")
+        source_url = ctx.prompter.ask_text(question)
     source_url = normalize_site_url(source_url)
     open_site_state(ctx, source_url)
     state = ctx.st
     if state.stage_done("summary"):
-        where = state.get("dest_folder") or "this server"
-        again = ctx.prompter.confirm(ConfirmQuestion("copy_again", f"{source_url} was already copied to {where}. Copy it again from the start?", default=True))
-        if not again:
-            raise Cancelled("Nothing was changed.", "Run the tool again when you want a fresh copy.")
+        if not fresh:
+            where = state.get("dest_folder") or "this server"
+            again = ctx.prompter.confirm(ConfirmQuestion("copy_again", f"{source_url} was already copied to {where}. Copy it again from the start?", default=True))
+            if not again:
+                raise Cancelled("Nothing was changed.", "Run the tool again when you want a fresh copy.")
         state = start_over(ctx)
+    elif state.data.get("stages") or state.data.get("data"):
+        if not fresh and not decided:
+            choice = ctx.prompter.ask_choice(
+                ChoiceQuestion(
+                    "continue_or_fresh",
+                    f"You started copying {source_url} earlier, and it did not finish. What would you like to do?",
+                    [
+                        Choice("continue", "Continue where we left off."),
+                        Choice("fresh", "Start again from the very beginning, and forget everything from the earlier attempt."),
+                    ],
+                    default="continue",
+                )
+            )
+            fresh = choice == "fresh"
+        if fresh:
+            changes = earlier_changes(state)
+            copy_left = unfinished_copy(ctx, state)
+            state = start_over(ctx, fresh=True)
+            ctx.info(f"Starting fresh. I have forgotten the earlier attempt to copy {source_url}: its answers, progress and download.")
+            if changes:
+                ctx.note(
+                    "The earlier attempt had already changed a few things on this server. I leave them as they are:\n"
+                    + "\n".join(f"• {line}" for line in changes)
+                )
+            if copy_left:
+                offer_to_clear_copy(ctx, copy_left)
     if state.stage_done("collect") and state.get("source_url") == source_url:
         ctx.info(f"Welcome back. Picking up the copy of {source_url} where it stopped.")
         if ctx.options.admin_user and ctx.options.admin_user != state.get("admin_user"):

@@ -1,0 +1,60 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.6.0                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? Which site would you like to copy?
+    Type its address, for example https://example.com
+  › https://src-a.test
+
+  ? What is your admin username (or e-mail) on that site?
+    The one you use to sign in at wp-admin.
+  › admin
+
+  ? And the password for "admin"?
+    It is not shown while you type.
+  › 
+
+  ? What address should the copy use?
+    Press Enter to keep the same address. You can point the domain to this
+    server afterwards.
+    Press Enter for https://src-a.test
+  › 
+
+  ? src-a.test is answered by the WordPress site in this folder
+    (/home/wpuser/www/src-a.test/public_html), on this server. That is usually
+    an earlier copy or a placeholder, not your original site. Where is your
+    original site?
+    1. On the old server. I'll give you its IP address.  (default)
+    2. It really is the site in this folder. Carry on.
+  › Type a number [1]: 
+
+  Before I log in: src-a.test leads back to this server right now, not to your
+  original site. That usually means the domain already points here, or this
+  server's own DNS thinks it does. No problem at all: I just need the old
+  server's IP address, and I'll talk to it directly, still using the name
+  src-a.test so HTTPS works as usual. Nothing on your domain's DNS needs to
+  change.
+
+  ? What is the IP address of the server your original site is on?
+    If you use a hosts file on your computer to see the old site, it's the IP
+    written there. Your old host also shows it in its control panel.
+  › 172.30.0.31
+  ✓ Got it. I'll reach your original site at 172.30.0.31.
+
+ ◆ Getting connected
+  ✓ Using PHP 8.3.6 at /usr/bin/php.
+  ✓ Everything needed is in place.
+  ✓ Signed in to your original site.
+  ✓ Added a small helper plugin to your original site (it is removed again at
+    the end).
+  ✓ Your original site and this server are now connected.
+
+[drive] on screen at this moment: Your original site and this server are now connected
+
+[drive] sending SIGINT to the tool (stopped here on purpose: the rest is the same as scenario 30)

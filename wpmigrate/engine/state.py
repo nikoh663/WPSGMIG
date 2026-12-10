@@ -138,7 +138,7 @@ class StateStore:
         except json.JSONDecodeError as error:
             raise MigrationError(
                 f"The saved progress file {self.paths.state_file} is damaged ({error.msg}).",
-                "Move that file somewhere else and run the tool again to start this site from the beginning.",
+                "Run the tool again with --fresh to start this site from the beginning.",
             ) from error
         loaded.setdefault("stages", {})
         loaded.setdefault("data", {})

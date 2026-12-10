@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wpmigrate.engine import destination as dest
+from wpmigrate.engine import pinning
 from wpmigrate.engine.destination import human_size, site_domain, timing_summary
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import MigrationError, SourceStepFailed
@@ -22,7 +23,10 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
     if state.get("auth_scheme") == "connection-token":
         steps.append("Go to Tools → Reprint Server, empty the Connection token box and click Save connection token.")
     else:
-        steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID {state.get('enrolled_key_id') or state.get('key_id')}.")
+        ids = [state.get("enrolled_key_id") or state.get("key_id")]
+        ids += [key for key in state.get("earlier_key_ids") or [] if key not in ids]
+        ids = [str(key) for key in ids if key]
+        steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID{'s' if len(ids) > 1 else ''} {', '.join(ids)}.")
     steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
     ctx.emit(Status.ACTION_REQUIRED, f"Your original site could not be tidied up automatically ({reason}). Please do this yourself:", action_required="\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1)))
     state.set("source_cleanup", "manual")
@@ -61,6 +65,12 @@ def stage_cleanup_source(ctx: Context) -> None:
             key_id = state.get("enrolled_key_id") or state.get("key_id")
             removed = site.remove_migration_token(key_id) if key_id else False
             ctx.info("Disconnected this server from your original site." if removed else "This server's access was already gone from your original site.")
+        # Access granted by an earlier attempt that was started over.
+        for earlier in state.get("earlier_key_ids") or []:
+            if earlier == (state.get("enrolled_key_id") or state.get("key_id")):
+                continue
+            if site.remove_migration_token(earlier):
+                ctx.info("Also removed the access left over from the earlier attempt.")
         found = site.find_reprint_plugin()
         plugin = found.plugin if found else None
         if plugin:
@@ -104,7 +114,14 @@ def stage_summary(ctx: Context) -> None:
         f"Your copy lives in {folder} and uses the address {new_url}.",
         f"Its database is {state.get('dest_db', {}).get('name')} on {state.get('dest_db', {}).get('host')}.",
     ]
-    if new_url.rstrip("/") == (state.get("source_home_url") or state.get("source_url")).rstrip("/"):
+    same_address = new_url.rstrip("/") == (state.get("source_home_url") or state.get("source_url")).rstrip("/")
+    if same_address and state.get("source_ip"):
+        lines.append(
+            f"This server already sends {site_domain(new_url)} to itself, so the copy is what you see from here. "
+            f"Visitors may still reach the old server at {state.get('source_ip')} until the domain's public DNS points to this hosting account everywhere. "
+            "To preview the copy from your computer, use the hosts-file line below (and remove the old one that points to the old server)."
+        )
+    elif same_address:
         lines.append("The domain still points to the old server. To make visitors see the copy, switch the domain's DNS (or its nameservers) to this hosting account. Until then you can preview it with the hosts-file line below.")
     elif state.get("new_site_answers"):
         lines.append(f"It is live now. Open it: {new_url}")
@@ -165,7 +182,23 @@ def _hosts_entry(ctx: Context, folder: Path, new_url: str) -> dict:
     else:
         ctx.info("Finding this server's IP address...")
         candidates = dest.server_ip_candidates(ctx.system)
-    confirmed = next((ip for ip in candidates[:5] if dest.serves_site(ip, new_url)), None)
+    old_ip = state.get("source_ip")
+    if not ctx.options.server_ip:
+        # Where this server itself sends the domain is often this server too;
+        # the check below proves it either way.
+        for ip in pinning.resolve_all(pinning.host_of(new_url)):
+            if ip not in candidates and ":" not in ip:
+                candidates.append(ip)
+    candidates = [ip for ip in candidates if ip != old_ip]
+
+    def serves_copy(ip: str) -> bool:
+        # A random file put in the copy's folder must come back from that IP.
+        # (A WordPress answer alone could also come from the old server.)
+        if folder.is_dir() and pinning.folder_serves_address(folder, new_url, ip):
+            return True
+        return not folder.is_dir() and dest.serves_site(ip, new_url)
+
+    confirmed = next((ip for ip in candidates[:6] if serves_copy(ip)), None)
     ip = confirmed or (candidates[0] if candidates else None)
     state.update({"server_ip": ip, "server_ip_confirmed": bool(confirmed)})
     ctx.log(f"server IP candidates {candidates}; confirmed {confirmed}")

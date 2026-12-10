@@ -23,7 +23,7 @@ answers the way a person would. The full output of each run is in
 | # | Scenario from the spec | Output | Result |
 |---|---|---|---|
 | 1 | Clean run into an empty folder | `01-clean.txt` | Pass. The site and a page load at https://dest.test with the right content and rewritten asset URLs. Neither password appears in the private folder or the site folder (outside `wp-config.php`). |
-| 2 | Interrupted during download, then resumed | `02a-interrupt.txt`, `02b-resume.txt` | Pass. Ctrl+C partway through the file download gives exit 14. The next run asks "Continue it?", carries on from where the download stopped, and finishes. The site loads. |
+| 2 | Interrupted during download, then resumed | `02a-interrupt.txt`, `02b-resume.txt` | Pass. Ctrl+C partway through the file download gives exit 14. The next run asks whether to continue (in 1.5.0: "continue where we left off, start again from the very beginning, or copy a different site"), carries on from where the download stopped, and finishes. The site loads. |
 | 2b | Dropped SSH session | `02c-ssh-drop.txt`, `02d-after-ssh-drop.txt` | Pass. The terminal is closed during the download. The tool finishes the download in the background and stops cleanly at the first question it cannot ask. The next run continues and finishes. |
 | 3 | Wrong password | `03-wrong-password.txt` | Pass. 3 tries (3 login POSTs in the log), then it stops with exit 10. The typed passwords are not in any file. |
 | 4 | `DISALLOW_FILE_MODS`, manual fallback | `04-file-mods-manual.txt` | Pass. The install is refused, so the tool prints the Migration Token and click-by-click steps. The first Enter correctly reports that the site is not authorized yet. After the plugin is installed and the token enrolled, it continues and the site loads. |
@@ -90,3 +90,94 @@ WordPress block to match the new address's path, and a unit test covers it.
 - Speed on real hosting. On the test machine a 386 MB site (197 MB of files, 189 MB of database) copies in about 36 seconds, so the tool itself adds little; on real hosting the time depends on how fast the old site can send its files and how fast the new database imports. The summary now shows how long each step took.
 - Finding the server's IP address by itself (`dig +short $(hostname)`). The test machine's name has no public address, so only unit tests with sample `dig` and resolver answers cover it.
 - Very large sites. The test site is about 390 MB: 197 MB in 3,843 files and a 189 MB database.
+
+## 1.5.0: starting fresh after a failed attempt
+
+Checked with unit tests (`tests/test_state.py`, `FreshStartTests`) and by
+running the built `wpmigrate.pyz` in a pseudo-terminal with `e2e/drive.py`:
+
+- A run that stopped part of the way, run again with Enter at the new
+  question, continues where it stopped (unchanged behaviour; the scenarios that
+  resume now expect the new question).
+- Choosing "Start again from the very beginning" (or `--fresh` /
+  `WPMIGRATE_FRESH=1`) asks the site questions again and runs every stage from
+  the start. `download/`, `reprint-state/`, `tools/` and the cookies are
+  emptied, `state.json` becomes `state-abandoned-<date>.json`, and `backups/`
+  and the log are untouched.
+- With an earlier attempt that had moved an old site and filled the database,
+  the tool lists both and says it leaves them as they are.
+- When the earlier attempt left an unfinished copy in a folder that held no
+  site before, the tool offers to remove it right after "start again"; picking
+  yes removed `wp-admin`, `wp-content`, `index.php` and `wp-config.php` and
+  left `.well-known` in place. When the old site there had not been moved
+  away yet, it does not offer this.
+- The helper plugin installed by the earlier attempt, and its Migration Token
+  ID, are carried over so the end of the new run still removes them.
+- A damaged `state.json` with `--fresh` is set aside as
+  `state-damaged-<date>.json` instead of stopping the run.
+- `--fresh` with `--resume yes` is refused as contradictory.
+
+The full Docker environment was not rebuilt for this change: starting fresh
+only touches the tool's private folder before any site is contacted, and every
+later stage is the same code a first run uses.
+
+
+## 1.6.0: the original site's domain already points to this server
+
+Checked with unit tests (`tests/test_pinning.py`: a real TLS server with a
+certificate for one name only, reached at 127.0.0.1 through the Python client,
+and through the PHP shim inside a small phar, with no proxy and no listening
+socket) and in the Docker environment with the transfer engine built from
+the v0.11.8 tag:
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 30 | `src-a.test` resolves to the destination web server (as on the real server), the tool runs in `~/www/src-a.test/public_html` and keeps the address | `30-domain-points-here.txt` | Pass. Before logging in the tool explains that src-a.test leads back to this server and asks for the old server's IP. Typing the destination's own IP is refused ("I don't see a WordPress site there"); the source's IP is accepted. Login, helper plugin, download and tidying up all reach the source; the copy has the source's posts. Public DNS was blocked on the test machine, so no suggestion was shown. |
+| 31 | Same, unattended, `WPMIGRATE_SOURCE_IP` given | `31-domain-points-here-unattended.txt` | Pass, no questions. The summary says this server already sends the domain to itself. |
+| 32 | Same, unattended, no IP given | `32-domain-points-here-unattended-no-ip.txt` | Stops before logging in and names `--source-ip` / `WPMIGRATE_SOURCE_IP`. |
+| 1 | A normal copy (address resolves to the source) | not kept | Pass, no new question; the log shows the check found the address elsewhere. |
+| 33 | The folder already holds a WordPress copy that answers for src-a.test (Niko's real case, where the first 1.6.0 build logged in to the new server's copy) | `33-earlier-copy-in-folder.txt` | Pass. The tool says the address is answered by the WordPress site in this folder, defaults to "On the old server", takes the IP and logs in to the real source. |
+
+The first 1.6.0 build sent the transfer engine through a local proxy. On
+SiteGround, `listen()` is refused ("Operation not permitted"), so it crashed.
+The transfer engine is now pinned without any socket: a PHP shim loaded before
+reprint.phar adds `CURLOPT_RESOLVE` to every curl handle (it rewrites
+`curl_init(` while PHP includes the archive's files). Scenario 30 was run again
+with it and passed, and the transfer engine printed nothing on stderr. An
+unexpected error now ends with a short message and the details go to the log,
+instead of a Python traceback.
+
+Not tested: the public-DNS suggestion against the real resolvers (blocked on
+the test machine; unit tests cover the choice), and IPv6-only old servers.
+
+## 1.6.4: the Reprint plugin is always removed from the original site
+
+Niko asked that the plugin never stays behind. Before, it was removed only
+when this run had installed it; a plugin left by an earlier attempt (or added by
+hand on the manual route) stayed. Now tidying up always deactivates and deletes
+it, finding it on the Plugins screen when the run didn't record it, and the
+manual steps always include removing it.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 34 | Reprint already active on the source before the run, domain pointing here (scenario 30's answers) | `34-plugin-already-there-removed.txt` | Pass. "The transfer plugin is already active", and at the end "Removed the helper plugin from your original site"; `wp plugin list` on the source no longer shows reprint. |
+
+## 1.6.6: checking that the IP addresses are the right servers
+
+- **The old server's IP** that is typed in (or given with `--source-ip`) must
+  pass three checks before it is used. First, it is not this server: not one
+  of its network addresses or its host name's address, and it does not serve
+  the folder the tool runs in. That last check uses a random file put there,
+  and it catches this server's public address behind NAT. Second, it has a
+  valid HTTPS certificate for the domain. Third, a WordPress site answers there
+  for the domain. Not covered: another server that also holds a valid
+  certificate and a copy of the site, for example a second copy elsewhere.
+- **The hosts-file line** in the summary now uses an IP only when a random file
+  put in the copy's folder comes back from it. A WordPress answer alone could
+  come from the old server. The old server's IP is never used, and the address
+  this server itself resolves the domain to is tried as well.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 35 | Domain points here, Reprint already active on the source, two plugin .zip files to install; first the destination's IP is typed, then the source's | `35-full-check-domain-points-here.txt` | Pass. "172.30.0.20 is this server's own address" (found through the folder check, as on shared hosting), then 172.30.0.31 is accepted with the three checks named. Both plugins are active on the copy, Reprint is gone from the source, and the hosts line is `172.30.0.20 src-a.test www.src-a.test`, the server that serves the copy. |
+| 36 | Unattended, no `--install-plugins`, so the built-in list is used | `36-unattended-built-in-plugins.txt` | The list is announced and installing is tried. The test machine cannot reach wordpress.org, so each plugin is reported as not in place, with the `wp plugin install` command to run. The copy still finishes. |

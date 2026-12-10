@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from typing import Callable
 
 from wpmigrate.constants import ExitCode
@@ -12,6 +13,7 @@ from wpmigrate.engine.prompts import NoAnswerAvailable
 from wpmigrate.engine.stages_destination import stage_deploy, stage_destination
 from wpmigrate.engine.stages_finish import stage_cleanup_source, stage_summary
 from wpmigrate.engine.stages_source import manual_fallback, stage_authorize, stage_collect, stage_login, stage_plugin, stage_requirements
+from wpmigrate.engine.stages_reach import check_source_address
 from wpmigrate.engine.stages_transfer import stage_download
 from wpmigrate.engine.state import RunLock
 
@@ -72,6 +74,7 @@ class Engine:
             self._run_stage("collect", STAGES[0][1], stage_collect)
             if self.tool_location:
                 ctx.st.set("tool_location", self.tool_location)
+            check_source_address(ctx)
             reauthorized = False
             index = 1
             while index < len(STAGES):
@@ -110,6 +113,15 @@ class Engine:
         except MigrationError as error:
             ctx.emit(Status.FAILED, error.what, action_required=error.next_step, code=error.code)
             return error.exit_code
+        except Exception as error:  # noqa: BLE001 - a bug or an odd server: never show a raw traceback
+            ctx.log("unexpected error:\n" + traceback.format_exc())
+            ctx.emit(
+                Status.FAILED,
+                f"Something unexpected went wrong on my side ({error.__class__.__name__}: {error}). Nothing more was changed.",
+                action_required="Run me again; I pick up where I stopped. If it happens again, send the end of the log below so it can be fixed.",
+                code="UNEXPECTED",
+            )
+            return ExitCode.GENERAL_ERROR
         finally:
             if isinstance(ctx.lock, RunLock):
                 ctx.lock.release()

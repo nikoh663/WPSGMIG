@@ -129,6 +129,71 @@ WPMIGRATE_ADMIN_PASSWORD=... WPMIGRATE_DB_PASSWORD=... python3 ~/wpmigrate.pyz \
   --db-name site_db --db-user site_user --replace-tables
 ```
 
+## When the domain already points to this server
+
+Sometimes the original site's address leads back to this server: the domain's
+DNS was switched early, or the new host's own DNS answers for the domain
+(even after you changed its A records back to the old IP). You may be using a
+hosts file on your computer to see the old site. The tool would then be
+talking to itself.
+
+Before it logs in, the tool checks where the address leads. It puts a small
+random file in the folder you started it in and asks for it at the original
+site's address, and it compares the address the domain resolves to with this
+server's own addresses. If the address leads back here, it says so and asks
+for the IP address of the old server. It asks public DNS (Cloudflare and
+Google) for a suggestion and offers it when a WordPress site answers there
+with a valid certificate for the domain. Every IP you type is checked the
+same way before it is used.
+
+From then on, every request for the original site (logging in, the helper
+plugin, the download, and tidying up at the end) goes to that IP, still using
+the domain name, so HTTPS works as usual. Nothing on the domain's DNS needs to
+change. The address is remembered when you run the tool again.
+
+For runs without questions, give the address with `--source-ip=IP` or
+`WPMIGRATE_SOURCE_IP`. If the original site is on this same server (copying
+within one hosting account), nothing changes; when the tool cannot tell, it
+asks once, and the default is to carry on as usual.
+
+## Starting again from scratch
+
+When a copy stops part of the way (an error, Ctrl+C, a dropped connection),
+running the tool again picks up where it stopped. It asks first:
+
+```
+? You started copying https://example.com from this folder earlier, and it
+  did not finish. What would you like to do?
+  1. Continue where we left off.  (default)
+  2. Start again from the very beginning, and forget everything from the
+     earlier attempt.
+  3. Copy a different site.
+```
+
+To start fresh without being asked, run it with `--fresh` (or set
+`WPMIGRATE_FRESH=1`). Without `--source` it suggests the site from the last
+attempt; press Enter to copy that one again.
+
+Starting fresh forgets the tool's own records of the earlier attempt: every
+answer, the progress, the download, the transfer engine's working folder, the
+login cookies and the downloaded tools. The old `state.json` is kept as
+`state-abandoned-<date>.json` for reference, and the log and any backups of
+moved files stay where they are.
+
+If the earlier attempt left an unfinished copy in the site's folder, the
+tool offers right away to remove it so you start with a clean folder. It only
+offers this when those WordPress files can only have come from the copy (the
+folder was empty of WordPress before, or the site that was there had been
+moved or removed); other files in the folder always stay. Say no, and it asks
+about the folder again later, as with any site already there.
+
+Nothing else the earlier attempt did is undone. If it had moved an old site
+to `old.<domain>`, moved other files to a backup, or filled the database, the
+tool lists that and leaves it (the new import replaces the database tables).
+
+On your original site, the helper plugin and the earlier attempt's access are
+still removed at the end, even though the rest was forgotten.
+
 ## The database import
 
 Before importing, the tool checks the database file against the database
@@ -214,6 +279,8 @@ tool writes no PHP files of its own into the website folder.
   database tables, each need their own confirmation. They are recorded so that a
   rerun never repeats one.
 - **Running twice:** a lock stops two runs on the same site at once.
+- **Starting fresh:** `--fresh` forgets only what is in this folder (see
+  [Starting again from scratch](#starting-again-from-scratch)).
 
 ## How the files land in the folder (layout trade-off)
 

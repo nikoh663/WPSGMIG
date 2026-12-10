@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -12,17 +13,142 @@ from wpmigrate import constants
 from wpmigrate.engine.events import Event, Status
 from wpmigrate.engine.system import System
 
+# Loaded before reprint.phar when the original site must be reached at a fixed
+# IP (its domain points elsewhere, see engine/pinning.py). Shared hosts may not
+# allow a local proxy (listen() is refused), so instead every curl handle the
+# transfer engine creates gets CURLOPT_RESOLVE for the original site's names:
+# the "phar" stream wrapper is replaced by one that, when PHP includes a file
+# from the archive, rewrites its curl_init( calls to wpmigrate_curl_init(.
+# Everything else is passed to PHP's own phar wrapper unchanged. The domain
+# name still goes into Host, SNI and the certificate check.
+PIN_SHIM = r"""
+$wpm_resolve = json_decode((string) getenv('WPMIGRATE_RESOLVE'), true);
+if (is_array($wpm_resolve) && $wpm_resolve) {
+    $GLOBALS['wpmigrate_resolve'] = array_values($wpm_resolve);
+    function wpmigrate_curl_init($url = null) {
+        $ch = $url === null ? curl_init() : curl_init($url);
+        if ($ch) { curl_setopt($ch, CURLOPT_RESOLVE, $GLOBALS['wpmigrate_resolve']); }
+        return $ch;
+    }
+    class WpmigratePharWrapper {
+        public $context;
+        private $h;
+        private static function real($f) {
+            stream_wrapper_restore('phar');
+            try { return $f(); } finally { stream_wrapper_unregister('phar'); stream_wrapper_register('phar', __CLASS__); }
+        }
+        // The path PHP's own phar wrapper would report: no "..", and the
+        // archive named by its real file instead of its alias, so __DIR__
+        // works in child processes too.
+        private static function normalize($path) {
+            $rest = substr($path, 7);
+            $absolute = substr($rest, 0, 1) === '/';
+            $parts = array();
+            foreach (explode('/', $rest) as $part) {
+                if ($part === '..') { if (count($parts) > 1) { array_pop($parts); } }
+                elseif ($part !== '.' && $part !== '') { $parts[] = $part; }
+            }
+            if (!$absolute && $parts && !empty($GLOBALS['wpmigrate_phar']) && !is_file('/' . $parts[0])) {
+                $real = realpath($GLOBALS['wpmigrate_phar']);
+                if ($real !== false) { $parts[0] = ltrim($real, '/'); $absolute = true; }
+            }
+            return ($absolute ? 'phar:///' : 'phar://') . implode('/', $parts);
+        }
+        public function stream_open($path, $mode, $options, &$opened) {
+            if (($options & 128) && substr($path, -4) === '.php') {
+                $path = self::normalize($path);
+                $opened = $path;
+                $code = self::real(function () use ($path) { return @file_get_contents($path); });
+                if ($code === false) { return false; }
+                $code = preg_replace('/(?<![\w>:$\\\\])\\\\?curl_init\s*\(/', '\\wpmigrate_curl_init(', $code);
+                $this->h = fopen('php://memory', 'r+');
+                fwrite($this->h, $code);
+                rewind($this->h);
+                return true;
+            }
+            $context = $this->context;
+            $this->h = self::real(function () use ($path, $mode, $options, $context) {
+                $use = (bool) ($options & STREAM_USE_PATH);
+                return $context ? @fopen($path, $mode, $use, $context) : @fopen($path, $mode, $use);
+            });
+            return $this->h !== false;
+        }
+        public function stream_read($n) { return fread($this->h, $n); }
+        public function stream_write($d) { return fwrite($this->h, $d); }
+        public function stream_eof() { return feof($this->h); }
+        public function stream_tell() { return ftell($this->h); }
+        public function stream_seek($o, $w) { return fseek($this->h, $o, $w) === 0; }
+        public function stream_stat() { return fstat($this->h); }
+        public function stream_flush() { return fflush($this->h); }
+        public function stream_lock($op) { return $op ? flock($this->h, $op) : true; }
+        public function stream_truncate($size) { return ftruncate($this->h, $size); }
+        public function stream_set_option($o, $a, $b) { return false; }
+        public function stream_close() { if ($this->h) { fclose($this->h); } }
+        public function url_stat($path, $flags) {
+            return self::real(function () use ($path, $flags) {
+                $link = $flags & STREAM_URL_STAT_LINK;
+                if ($flags & STREAM_URL_STAT_QUIET) { return $link ? @lstat($path) : @stat($path); }
+                return $link ? lstat($path) : stat($path);
+            });
+        }
+        public function stream_metadata($path, $option, $value) {
+            return self::real(function () use ($path, $option, $value) {
+                if ($option === STREAM_META_TOUCH) { return touch($path, ...((array) $value)); }
+                if ($option === STREAM_META_ACCESS) { return chmod($path, $value); }
+                if ($option === STREAM_META_OWNER || $option === STREAM_META_OWNER_NAME) { return chown($path, $value); }
+                return chgrp($path, $value);
+            });
+        }
+        public function dir_opendir($path, $options) {
+            $this->h = self::real(function () use ($path) { return @opendir($path); });
+            return $this->h !== false;
+        }
+        public function dir_readdir() { return readdir($this->h); }
+        public function dir_rewinddir() { rewinddir($this->h); return true; }
+        public function dir_closedir() { closedir($this->h); return true; }
+        public function unlink($p) { return self::real(function () use ($p) { return unlink($p); }); }
+        public function rename($a, $b) { return self::real(function () use ($a, $b) { return rename($a, $b); }); }
+        public function mkdir($p, $m, $o) { return self::real(function () use ($p, $m, $o) { return mkdir($p, $m, (bool) ($o & STREAM_MKDIR_RECURSIVE)); }); }
+        public function rmdir($p, $o) { return self::real(function () use ($p) { return rmdir($p); }); }
+    }
+    stream_wrapper_unregister('phar');
+    stream_wrapper_register('phar', 'WpmigratePharWrapper');
+}
+"""
+
 # Fixed launcher run with `php -r`. It reads extra arguments (secrets such as
 # --target-pass or --secret) from stdin as a JSON list, appends them to argv
 # and loads reprint.phar. This keeps secrets out of the process list.
-LAUNCHER = (
+LAUNCHER = PIN_SHIM + (
     "$extra = json_decode(stream_get_contents(STDIN), true);"
     " if (!is_array($extra)) { $extra = array(); }"
-    " $phar = $argv[1];"
+    " $phar = $argv[1]; $GLOBALS['wpmigrate_phar'] = $phar;"
     " $argv = array_merge(array($phar), array_slice($argv, 2), $extra);"
     " $argc = count($argv); $_SERVER['argv'] = $argv; $_SERVER['argc'] = $argc;"
     " require $phar;"
 )
+
+
+def resolve_entries(pins: dict[str, str], api_url: str = "") -> list[str]:
+    """CURLOPT_RESOLVE entries ("name:port:ip") for the pinned names."""
+    ports = {80, 443}
+    port = urllib.parse.urlsplit(api_url).port if api_url else None
+    if port:
+        ports.add(port)
+    entries = []
+    for name, ip in pins.items():
+        address = f"[{ip}]" if ":" in ip else ip
+        entries.extend(f"{name}:{p}:{address}" for p in sorted(ports))
+    return entries
+
+
+def pinned_env(pins: dict[str, str], api_url: str = "") -> dict[str, str]:
+    """Child environment that pins the original site's names and turns proxies off."""
+    return {
+        "WPMIGRATE_RESOLVE": json.dumps(resolve_entries(pins, api_url)),
+        "ALL_PROXY": "", "all_proxy": "", "HTTPS_PROXY": "", "https_proxy": "", "http_proxy": "",
+        "NO_PROXY": "*", "no_proxy": "*",
+    }
 
 
 @dataclass
@@ -127,6 +253,7 @@ class ReprintRunner:
         insecure: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         bytes_total_check: Callable[[int], None] | None = None,
+        pins: dict[str, str] | None = None,
     ) -> None:
         self.system = system
         self.php = php
@@ -140,6 +267,8 @@ class ReprintRunner:
         self.sleep = sleep
         self.bytes_total_check = bytes_total_check
         self.connection_token: str | None = None
+        # Original site's names to dial at a fixed IP, through a local proxy.
+        self.pins = dict(pins or {})
 
     def base_args(self, command: str, *, remote: bool = True, fs_root: bool = True) -> list[str]:
         args = [command]
@@ -232,7 +361,10 @@ class ReprintRunner:
                 self.log("reprint stderr: " + line[:500])
 
         stdin_text = json.dumps(list(secret_args)) if secret_args else "[]"
-        exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text)
+        if self.pins:
+            exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text, env=pinned_env(self.pins, self.api_url))
+        else:
+            exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text)
         if report is None:
             self.log(f"Reprint exited {exit_code} without a final report")
         else:
