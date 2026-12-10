@@ -23,16 +23,20 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
         steps.append("Go to Tools → Reprint Server, empty the Connection token box and click Save connection token.")
     else:
         steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID {state.get('enrolled_key_id') or state.get('key_id')}.")
-    if state.get("plugin_installed_by_tool"):
-        steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
+    steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
     ctx.emit(Status.ACTION_REQUIRED, f"Your original site could not be tidied up automatically ({reason}). Please do this yourself:", action_required="\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1)))
     state.set("source_cleanup", "manual")
 
 
 def stage_cleanup_source(ctx: Context) -> None:
-    """Remove this server's access from the source and the plugin if we installed it."""
+    """Remove this server's access and the helper plugin from the source.
+
+    The plugin is removed also when it was there before this run (for
+    example left by an earlier attempt or installed by hand): it is only
+    needed for the copy.
+    """
     state = ctx.st
-    what = "this disconnects this server from it" + (" and removes the helper plugin" if state.get("plugin_installed_by_tool") else "")
+    what = "this disconnects this server from it and removes the helper plugin"
     try:
         agree = ctx.prompter.confirm(ConfirmQuestion("cleanup_source", f"The copy is finished. Shall I tidy up your original site now? ({what[0].upper() + what[1:]}.)", default=True))
     except NoAnswerAvailable:
@@ -57,9 +61,13 @@ def stage_cleanup_source(ctx: Context) -> None:
             key_id = state.get("enrolled_key_id") or state.get("key_id")
             removed = site.remove_migration_token(key_id) if key_id else False
             ctx.info("Disconnected this server from your original site." if removed else "This server's access was already gone from your original site.")
-        if state.get("plugin_installed_by_tool") and state.get("reprint_plugin"):
-            site.deactivate_and_delete(state.get("reprint_plugin"))
+        found = site.find_reprint_plugin()
+        plugin = found.plugin if found else None
+        if plugin:
+            site.deactivate_and_delete(plugin.removesuffix(".php"))
             ctx.info("Removed the helper plugin from your original site.")
+        else:
+            ctx.info("The helper plugin was already gone from your original site.")
         state.set("source_cleanup", "done")
         site.client.clear_cookies()
     except (SourceStepFailed, MigrationError, NoAnswerAvailable) as error:

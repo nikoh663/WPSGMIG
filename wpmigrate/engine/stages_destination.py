@@ -18,7 +18,7 @@ from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import Cancelled, DestinationFailed
 from wpmigrate.engine.http import HttpClient
 from wpmigrate.engine.php import parse_version
-from wpmigrate.engine.prompts import Choice, ChoiceQuestion, ConfirmQuestion, SecretQuestion, TextQuestion, TypeToConfirmQuestion, WaitQuestion
+from wpmigrate.engine.prompts import NoAnswerAvailable, Choice, ChoiceQuestion, ConfirmQuestion, SecretQuestion, TextQuestion, TypeToConfirmQuestion, WaitQuestion
 from wpmigrate.engine.reprint import ReprintRunner
 from wpmigrate.engine.stages_source import reprint_runner
 from wpmigrate.engine.system import LocalSystem
@@ -798,17 +798,31 @@ def _fix_rewrite_rules(ctx: Context, folder: Path) -> None:
 
 
 def choose_plugins(ctx: Context) -> None:
-    """Which plugins to install on the copy once it works. Never asked.
+    """Which plugins to install on the copy once it works.
 
-    The built-in list (constants.DEFAULT_PLUGINS), unless --install-plugins
-    gives another one for this run ("none" for none).
+    The built-in list (constants.DEFAULT_PLUGINS) is installed by default:
+    the person sees it and can opt out (Enter keeps it). --install-plugins
+    gives another list for the run ("none" for none) and skips the question;
+    an unattended run installs the built-in list.
     """
     state = ctx.st
     if state.get("plugins_wanted") is not None:
         return
-    plugins = list(ctx.options.install_plugins) if ctx.options.install_plugins_given else list(constants.DEFAULT_PLUGINS)
+    if ctx.options.install_plugins_given:
+        plugins = list(ctx.options.install_plugins)
+    else:
+        plugins = list(constants.DEFAULT_PLUGINS)
+        if plugins:
+            ctx.note("Once the copy works, I will install and activate these plugins on it:\n" + "\n".join(f"• {_plugin_name(plugin)}" for plugin in plugins))
+            try:
+                keep = ctx.prompter.confirm(ConfirmQuestion("install_default_plugins", "Install them? (Answer n to leave them out.)", default=True))
+            except NoAnswerAvailable:
+                keep = True
+            if not keep:
+                plugins = []
+                ctx.info("Fine, I will not install any plugins on the copy.")
     state.set("plugins_wanted", plugins)
-    if plugins:
+    if plugins and ctx.options.install_plugins_given:
         ctx.info(f"Once the copy works I will install and activate {', '.join(_plugin_name(plugin) for plugin in plugins)}.")
 
 

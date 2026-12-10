@@ -1,4 +1,4 @@
-"""Which plugins are installed on the copy: never asked."""
+"""Which plugins are installed on the copy: the standard ones unless the person opts out."""
 
 import unittest
 from types import SimpleNamespace
@@ -17,21 +17,26 @@ class FakeState(dict):
         self[key] = value
 
 
-def make_ctx(**options):
+def make_ctx(answers=None, **options):
     messages = []
     return SimpleNamespace(
-        st=FakeState(), options=Options(**options), prompter=ScriptedPrompter({}),
-        info=messages.append, warn=messages.append, log=messages.append,
+        st=FakeState(), options=Options(**options), prompter=ScriptedPrompter(answers or {}),
+        info=messages.append, note=messages.append, warn=messages.append, log=messages.append,
     ), messages
 
 
 class ChoosePluginsTests(unittest.TestCase):
-    def test_default_list_without_a_question(self):
+    def test_standard_list_is_shown_and_kept_by_default(self):
         ctx, messages = make_ctx()
         choose_plugins(ctx)
         self.assertEqual(ctx.st["plugins_wanted"], list(constants.DEFAULT_PLUGINS))
-        self.assertEqual(ctx.prompter.asked, [])
-        self.assertTrue(any(constants.DEFAULT_PLUGINS[0] in str(message) for message in messages))
+        self.assertEqual(ctx.prompter.asked, ["install_default_plugins"])
+        self.assertTrue(all(plugin in str(messages[0]) for plugin in constants.DEFAULT_PLUGINS))
+
+    def test_opt_out(self):
+        ctx, _ = make_ctx({"install_default_plugins": False})
+        choose_plugins(ctx)
+        self.assertEqual(ctx.st["plugins_wanted"], [])
 
     def test_option_gives_another_list(self):
         ctx, _ = make_ctx(install_plugins=("wordfence",), install_plugins_given=True)

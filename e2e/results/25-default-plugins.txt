@@ -1,6 +1,6 @@
 
   ╭─────────────────────────────────────────────────╮
-  │  wpmigrate 1.4.2                                │
+  │  wpmigrate 1.4.3                                │
   │  Let's move your WordPress site to this server  │
   ╰─────────────────────────────────────────────────╯
   Just answer a few questions and I'll do the rest. You can stop any time with
@@ -64,8 +64,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,184 files · 10s
-  ✓ The database is copied over (178.0 KB).
+  ✓ Copying files  189 MB · 4,184 files · 7s
+  ✓ The database is copied over (179.2 KB).
 
  ◆ Setting up its new home
 
@@ -91,8 +91,14 @@
   ? Ready to import into the database site_new? Any tables that start with wp_
     will be replaced.
   › [y/N] y
-  ✓ Once the copy works I will install and activate sg-cachepress,
-    sg-security, sg-ai-studio.
+
+  Once the copy works, I will install and activate these plugins on it:
+  • sg-cachepress
+  • sg-security
+  • sg-ai-studio
+
+  ? Install them? (Answer n to leave them out.)
+  › [Y/n] 
 
  ◆ Putting everything in place
   ✓ The database file fits this server as it is.
@@ -123,7 +129,7 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (27s)
+  ✓ All done! Your site has been copied.  (24s)
 
   • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
     address https://dest.test.
@@ -139,7 +145,7 @@
   • Good to know: these plugins are not in place: sg-cachepress, sg-security,
     sg-ai-studio. Run in /home/wpuser/www/dest.test/public_html: wp plugin
     install sg-cachepress sg-security sg-ai-studio --activate
-  • Where the time went: copying the files 12s.
+  • Where the time went: copying the files 8s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 
   I could not work out this server's IP address. Run dig +short $(hostname)
