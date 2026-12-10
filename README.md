@@ -77,6 +77,8 @@ extensions (all common on hosting). It runs as your normal hosting user and does
     shows it and asks "Install them?": Enter installs them, `n` leaves them
     out. `--install-plugins` gives another list for a run (`none` for none)
     and skips the question; an unattended run installs the standard ones.
+    When you continue an attempt started with 1.4.3 or earlier, the tool
+    asks again, because the choice saved then is not about this list.
     Each plugin's result is shown: installed and activated, already there
     (and now active), or not installed, with the command to retry.
 11. Prints a summary of what to check next, and where the time went. It ends
