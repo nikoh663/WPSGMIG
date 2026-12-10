@@ -365,9 +365,21 @@ class SourceSite:
 
     def reprint_page(self) -> tuple[Response, wpparse.ReprintPage]:
         response = self._admin_page(constants.REPRINT_ADMIN_PAGE)
+        page = wpparse.parse_reprint_page(response.text)
+        if page.enroll_form or page.connection_token_form or page.remove_key_forms or page.remove_connection_token_form:
+            return response, page
+        title = re.search(r"<title>(.*?)</title>", response.text, re.S | re.I)
+        title_text = wpparse.strip_tags(title.group(1)) if title else "-"
+        has_menu = 'id="adminmenu"' in response.text
+        multisite = "/wp-admin/network/" in response.text
+        notices = wpparse.admin_notice_text(response.text)[:200]
+        self.log(
+            f"Reprint screen: HTTP {response.status} at {response.url}, title {title_text!r}, "
+            f"error page {wpparse.is_not_allowed_page(response.text)}, admin menu {has_menu}, multisite {multisite}, notices {notices!r}"
+        )
         if response.status == 403 or wpparse.is_not_allowed_page(response.text):
             raise SourceStepFailed("The Tools → Reprint Server screen is not available to this account.", code="NO_SETTINGS_PAGE")
-        return response, wpparse.parse_reprint_page(response.text)
+        return response, page
 
     def enroll_migration_token(self, public_key: str) -> str | None:
         """Paste the Migration Token into the Authorize form. Returns the key id."""

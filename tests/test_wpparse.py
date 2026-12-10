@@ -169,3 +169,14 @@ class ChallengeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotAllowedPageTests(unittest.TestCase):
+    def test_only_the_error_screen_counts(self):
+        from wpmigrate.engine.wpparse import is_not_allowed_page
+        error = '<html><body id="error-page"><div class="wp-die-message">Sorry, you are not allowed to access this page.</div></body></html>'
+        self.assertTrue(is_not_allowed_page(error))
+        admin = ('<html><body><ul id="adminmenu"></ul><div class="wrap">Reprint Server</div>'
+                 '<script>var shop = {"i18n": {"denied": "You are not allowed to edit this item."}};</script></body></html>')
+        self.assertFalse(is_not_allowed_page(admin))
+        self.assertTrue(is_not_allowed_page("<p>You do not have sufficient permissions to access this page.</p>"))

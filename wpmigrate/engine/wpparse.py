@@ -258,9 +258,18 @@ def classify_login_result(status: int, headers: dict[str, str], body: str, has_a
 
 
 def is_not_allowed_page(body: str) -> bool:
-    """WordPress's "Sorry, you are not allowed to access this page." screen."""
+    """WordPress's "Sorry, you are not allowed to access this page." screen.
+
+    Only the error screen itself counts. Ordinary admin screens on real sites
+    often carry the same words in plugin scripts or help text (shops and page
+    builders do), and reading those as a refusal sent real runs to the manual steps.
+    """
     lowered = body.lower()
-    return "you are not allowed" in lowered or "you do not have sufficient permissions" in lowered or "cheatin" in lowered
+    if not ("you are not allowed" in lowered or "you do not have sufficient permissions" in lowered or "cheatin" in lowered):
+        return False
+    if 'id="error-page"' in lowered or "wp-die-message" in lowered:
+        return True
+    return 'id="adminmenu"' not in lowered
 
 
 # -- the Reprint settings page -------------------------------------------------

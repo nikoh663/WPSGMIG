@@ -134,7 +134,10 @@ def _ask_for_ip(ctx: Context, source_url: str, mine: list[str]) -> str:
                 code="SOURCE_POINTS_HERE",
             ) from None
         ip = pinning.clean_ip(answer)
-        problem = f"\"{answer.strip()}\" is not an IP address (it looks like 203.0.113.10)." if ip is None else _check_ip(ctx, source_url, ip, mine)
+        if ip is None:
+            problem = "I need the old server's IP address to go on (it looks like 203.0.113.10)." if not answer.strip() else f"\"{answer.strip()}\" is not an IP address (it looks like 203.0.113.10)."
+        else:
+            problem = _check_ip(ctx, source_url, ip, mine)
         if problem is None:
             return ip  # type: ignore[return-value]
         if attempt < MAX_IP_ATTEMPTS:
