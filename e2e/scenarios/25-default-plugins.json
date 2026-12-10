@@ -65,6 +65,11 @@
    "send": "y\n"
   },
   {
+   "expect": "Install them\\?",
+   "send": "\n",
+   "why": "Enter: install the standard plugins"
+  },
+  {
    "expect": "tidy up your original site",
    "send": "\n"
   }

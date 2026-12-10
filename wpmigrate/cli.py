@@ -192,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--replace-tables", action="store_true", default=None, help="confirm replacing tables in that database")
     add("--reuse-old-db", choices=("yes", "no"), help="use the removed site's database details")
     add("--other-files", choices=("backup", "with_old", "move", "remove", "leave"), help="what to do with non-WordPress files in the folder (with_old: move them along with a kept old site; move: to --other-files-folder)")
-    add("--install-plugins", metavar="LIST", help="plugins to install and activate once the copy works, comma separated (slugs, .zip files or https:// .zip addresses)")
+    add("--install-plugins", metavar="LIST", help="instead of the standard plugins: plugins to install and activate once the copy works, comma separated (slugs, .zip files or https:// .zip addresses)")
     add("--server-ip", metavar="IP", help="this server's IP address for the hosts-file line (found automatically when not given)")
     add("--source-ip", metavar="IP", help="the IP address of the server your original site is on, for when its domain already points to this server (asked for when needed)")
     add("--other-files-folder", metavar="PATH", help="where --other-files move puts them")

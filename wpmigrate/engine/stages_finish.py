@@ -32,7 +32,12 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
 
 
 def stage_cleanup_source(ctx: Context) -> None:
-    """Remove this server's access from the source and the plugin if we installed it."""
+    """Remove this server's access and the helper plugin from the source.
+
+    The plugin is removed also when it was there before this run (for
+    example left by an earlier attempt or installed by hand): it is only
+    needed for the copy.
+    """
     state = ctx.st
     what = "this disconnects this server from it and removes the helper plugin"
     try:
@@ -65,15 +70,13 @@ def stage_cleanup_source(ctx: Context) -> None:
                 continue
             if site.remove_migration_token(earlier):
                 ctx.info("Also removed the access left over from the earlier attempt.")
-        # The plugin always goes, also when it was there before this run (an
-        # earlier attempt, or added by hand on the manual route).
-        plugin = state.get("reprint_plugin")
-        if not plugin:
-            found = site.find_reprint_plugin()
-            plugin = found.plugin if found else None
+        found = site.find_reprint_plugin()
+        plugin = found.plugin if found else None
         if plugin:
-            site.deactivate_and_delete(plugin)
+            site.deactivate_and_delete(plugin.removesuffix(".php"))
             ctx.info("Removed the helper plugin from your original site.")
+        else:
+            ctx.info("The helper plugin was already gone from your original site.")
         state.set("source_cleanup", "done")
         site.client.clear_cookies()
     except (SourceStepFailed, MigrationError, NoAnswerAvailable) as error:
