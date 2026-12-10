@@ -1,6 +1,6 @@
 # Verification
 
-Each scenario was run end to end with `wpmigrate.pyz`. All scenarios were run again on version 1.3.9. Version 1.4.0 (database import fixes) was checked with scenarios 20 to 23 below and with scenarios 1, 9, 17 and 19 again; 1.4.1 with scenarios 24 and 25 and scenario 1 again. The
+Each scenario was run end to end with `wpmigrate.pyz`. All scenarios were run again on version 1.3.9. Version 1.4.0 (database import fixes) was checked with scenarios 20 to 23 below and with scenarios 1, 9, 17 and 19 again; 1.4.1 with scenarios 24 and 25 and scenario 1 again; 1.4.2 with scenario 26 and scenarios 1 and 20 again. The
 tool ran as an unprivileged user (`wpuser`) inside a pseudo-terminal, typing
 answers the way a person would. The full output of each run is in
 `e2e/results/`, followed by independent checks made with curl, WP-CLI and SQL.
@@ -48,6 +48,7 @@ answers the way a person would. The full output of each run is in
 | 23 | `--db-file` with a gzipped mysqldump of the MySQL 8 database (`--databases --triggers --routines`) | `23-db-file-mysqldump.txt` | Pass. The tool lists what it changed in the file: collations, 3 `CREATE DATABASE`/`USE` statements left out, 2 definers set to the copy's user, 1 trigger added after the tables. In the copy the view and the trigger belong to `site_new@%` and the trigger fires; `home` and `siteurl` are https://dest.test (changed by WP-CLI, 11 replacements) and no post still has the old address. |
 | 24 | The real failure: a site on MariaDB 11.4 into a MySQL 8.0 database, before the fix (1.3.9) | `24-before-mariadb11-to-mysql8.txt` | Reproduced: "Unknown collation: 'utf8mb4_uca1400_ai_ci'", exit 13 (the real run hit `utf8mb3_uca1400_ai_ci`; the test site has both). MariaDB 10.11 knows the `uca1400` collations, so a MariaDB destination cannot show this. |
 | 25 | Same site with 1.4.1, plugins saved from an earlier run | `24-mariadb11-to-mysql8-plugins-saved.txt` | Pass. No plugin question; "Once the copy works I will install and activate wpm-test-ai, wpm-test-cache", and both are installed and active at the end. The tool reports `utf8mb4_uca1400_ai_ci → utf8mb4_unicode_520_ci` and `utf8mb3_uca1400_ai_ci → utf8mb3_unicode_520_ci`; in the copy the tables use those collations, the row is intact, and the copy loads. Scenario 1 (nothing saved) still asks once and saves the answer. |
+| 26 | 1.4.2: no plugin question at all, nothing given on the command line | `25-default-plugins.txt` (and 01, 20 again) | Pass. No question; "Once the copy works I will install and activate" the built-in list. The test machine cannot reach wordpress.org, so each one is reported as "could not be installed" with the retry command, and the copy finishes. Scenario 20 (`--install-plugins` with zips) still installs and lists each one. |
 
 Extra runs for the layout decision: `10-layout-link.txt` (symlinks: 403,
 removed from the tool) and `11-layout-copy.txt` (copy: works, no symlinks).

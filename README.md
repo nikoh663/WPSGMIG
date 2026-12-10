@@ -71,12 +71,10 @@ extensions (all common on hosting). It runs as your normal hosting user and does
    import fails.
 9. Removes this server's access and the plugin from the old site (the plugin
    only if this tool installed it).
-10. Installs and activates your plugins on the copy once it works, the same
-    as `wp plugin install <plugins> --activate`. It does not ask: it uses the
-    list saved on this server in `~/.wpmigrate/settings.json`. Only the very
-    first run on a server, with nothing saved yet, asks once (`none` for
-    none) and saves the answer. `--install-plugins` changes the list for this
-    run and saves it (`--install-plugins none` saves an empty list). Each
+10. Installs and activates the standard plugins on the copy once it works,
+    the same as `wp plugin install <plugins> --activate`. It never asks: the
+    list is built in (`DEFAULT_PLUGINS` in `wpmigrate/constants.py`).
+    `--install-plugins` gives another list for a run (`none` for none). Each
     plugin's result is shown: installed and activated, already there (and now
     active), or not installed, with the command to retry.
 11. Prints a summary of what to check next, and where the time went. It ends
@@ -106,17 +104,17 @@ Type them when asked, or set `WPMIGRATE_ADMIN_PASSWORD` and
 `WPMIGRATE_DB_PASSWORD`. The tool removes those from its environment as soon as
 it has read them.
 
-The plugins to install on every copy are asked once per server and then
-saved in `~/.wpmigrate/settings.json`. To set or change them, list their
-slugs (or .zip files) after `--install-plugins`, separated by commas. The new
-list is used from then on:
+The plugins installed on every copy are built in and never asked about. To
+use other ones for a run, list their slugs (or .zip files) after
+`--install-plugins`, separated by commas, or `none` for none:
 
 ```
 python3 ~/wpmigrate.pyz --install-plugins akismet,wordfence
 ```
 
-If an install fails, the copy is kept and the tool prints the command to try
-again.
+Set `WPMIGRATE_INSTALL_PLUGINS=...` in your shell profile to use another list
+on every run. If an install fails, the copy is kept and the tool prints the
+command to try again.
 
 Example of a run with no questions:
 
