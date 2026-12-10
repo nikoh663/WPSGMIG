@@ -26,8 +26,7 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
         ids += [key for key in state.get("earlier_key_ids") or [] if key not in ids]
         ids = [str(key) for key in ids if key]
         steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID{'s' if len(ids) > 1 else ''} {', '.join(ids)}.")
-    if state.get("plugin_installed_by_tool"):
-        steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
+    steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
     ctx.emit(Status.ACTION_REQUIRED, f"Your original site could not be tidied up automatically ({reason}). Please do this yourself:", action_required="\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1)))
     state.set("source_cleanup", "manual")
 
@@ -35,7 +34,7 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
 def stage_cleanup_source(ctx: Context) -> None:
     """Remove this server's access from the source and the plugin if we installed it."""
     state = ctx.st
-    what = "this disconnects this server from it" + (" and removes the helper plugin" if state.get("plugin_installed_by_tool") else "")
+    what = "this disconnects this server from it and removes the helper plugin"
     try:
         agree = ctx.prompter.confirm(ConfirmQuestion("cleanup_source", f"The copy is finished. Shall I tidy up your original site now? ({what[0].upper() + what[1:]}.)", default=True))
     except NoAnswerAvailable:
@@ -66,8 +65,14 @@ def stage_cleanup_source(ctx: Context) -> None:
                 continue
             if site.remove_migration_token(earlier):
                 ctx.info("Also removed the access left over from the earlier attempt.")
-        if state.get("plugin_installed_by_tool") and state.get("reprint_plugin"):
-            site.deactivate_and_delete(state.get("reprint_plugin"))
+        # The plugin always goes, also when it was there before this run (an
+        # earlier attempt, or added by hand on the manual route).
+        plugin = state.get("reprint_plugin")
+        if not plugin:
+            found = site.find_reprint_plugin()
+            plugin = found.plugin if found else None
+        if plugin:
+            site.deactivate_and_delete(plugin)
             ctx.info("Removed the helper plugin from your original site.")
         state.set("source_cleanup", "done")
         site.client.clear_cookies()

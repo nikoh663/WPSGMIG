@@ -148,3 +148,15 @@ instead of a Python traceback.
 
 Not tested: the public-DNS suggestion against the real resolvers (blocked on
 the test machine; unit tests cover the choice), and IPv6-only old servers.
+
+## 1.6.4: the Reprint plugin is always removed from the original site
+
+Niko asked that the plugin never stays behind. Before, it was removed only
+when this run had installed it; a plugin left by an earlier attempt (or added by
+hand on the manual route) stayed. Now tidying up always deactivates and deletes
+it, finding it on the Plugins screen when the run didn't record it, and the
+manual steps always include removing it.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 34 | Reprint already active on the source before the run, domain pointing here (scenario 30's answers) | `34-plugin-already-there-removed.txt` | Pass. "The transfer plugin is already active", and at the end "Removed the helper plugin from your original site"; `wp plugin list` on the source no longer shows reprint. |
