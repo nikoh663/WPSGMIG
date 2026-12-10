@@ -50,6 +50,7 @@ class Options:
     install_plugins_given: bool = False  # --install-plugins was used (also "none")
     server_ip: str | None = None
     db_file: Path | None = None
+    fresh: bool = False  # forget an earlier, unfinished attempt and start from the beginning
     sleep: Callable[[float], None] = time.sleep
 
 

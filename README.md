@@ -126,6 +126,40 @@ WPMIGRATE_ADMIN_PASSWORD=... WPMIGRATE_DB_PASSWORD=... python3 ~/wpmigrate.pyz \
   --db-name site_db --db-user site_user --replace-tables
 ```
 
+## Starting again from scratch
+
+When a copy stops part of the way (an error, Ctrl+C, a dropped connection),
+running the tool again picks up where it stopped. It asks first:
+
+```
+? You started copying https://example.com from this folder earlier, and it
+  did not finish. What would you like to do?
+  1. Continue where we left off.  (default)
+  2. Start again from the very beginning, and forget everything from the
+     earlier attempt.
+  3. Copy a different site.
+```
+
+To start fresh without being asked, run it with `--fresh` (or set
+`WPMIGRATE_FRESH=1`). Without `--source` it suggests the site from the last
+attempt; press Enter to copy that one again.
+
+Starting fresh forgets the tool's own records of the earlier attempt: every
+answer, the progress, the download, the transfer engine's working folder, the
+login cookies and the downloaded tools. The old `state.json` is kept as
+`state-abandoned-<date>.json` for reference, and the log and any backups of
+moved files stay where they are.
+
+It does not undo anything the earlier attempt did on this server. If it had
+already moved an old site to `old.<domain>`, moved other files to a backup,
+or filled the database, the tool lists that and leaves it as it is. If part
+of the earlier copy is still in the site's folder, the new run finds it there
+and asks what to do with it, the same as with any other site in the folder
+(removing it needs the domain typed in).
+
+On your original site, the helper plugin and the earlier attempt's access are
+still removed at the end, even though the rest was forgotten.
+
 ## The database import
 
 Before importing, the tool checks the database file against the database
@@ -211,6 +245,8 @@ tool writes no PHP files of its own into the website folder.
   database tables, each need their own confirmation. They are recorded so that a
   rerun never repeats one.
 - **Running twice:** a lock stops two runs on the same site at once.
+- **Starting fresh:** `--fresh` forgets only what is in this folder (see
+  [Starting again from scratch](#starting-again-from-scratch)).
 
 ## How the files land in the folder (layout trade-off)
 

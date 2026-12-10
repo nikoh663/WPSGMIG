@@ -23,7 +23,7 @@ answers the way a person would. The full output of each run is in
 | # | Scenario from the spec | Output | Result |
 |---|---|---|---|
 | 1 | Clean run into an empty folder | `01-clean.txt` | Pass. The site and a page load at https://dest.test with the right content and rewritten asset URLs. Neither password appears in the private folder or the site folder (outside `wp-config.php`). |
-| 2 | Interrupted during download, then resumed | `02a-interrupt.txt`, `02b-resume.txt` | Pass. Ctrl+C partway through the file download gives exit 14. The next run asks "Continue it?", carries on from where the download stopped, and finishes. The site loads. |
+| 2 | Interrupted during download, then resumed | `02a-interrupt.txt`, `02b-resume.txt` | Pass. Ctrl+C partway through the file download gives exit 14. The next run asks whether to continue (in 1.5.0: "continue where we left off, start again from the very beginning, or copy a different site"), carries on from where the download stopped, and finishes. The site loads. |
 | 2b | Dropped SSH session | `02c-ssh-drop.txt`, `02d-after-ssh-drop.txt` | Pass. The terminal is closed during the download. The tool finishes the download in the background and stops cleanly at the first question it cannot ask. The next run continues and finishes. |
 | 3 | Wrong password | `03-wrong-password.txt` | Pass. 3 tries (3 login POSTs in the log), then it stops with exit 10. The typed passwords are not in any file. |
 | 4 | `DISALLOW_FILE_MODS`, manual fallback | `04-file-mods-manual.txt` | Pass. The install is refused, so the tool prints the Migration Token and click-by-click steps. The first Enter correctly reports that the site is not authorized yet. After the plugin is installed and the token enrolled, it continues and the site loads. |
@@ -88,3 +88,29 @@ WordPress block to match the new address's path, and a unit test covers it.
 - Speed on real hosting. On the test machine a 386 MB site (197 MB of files, 189 MB of database) copies in about 36 seconds, so the tool itself adds little; on real hosting the time depends on how fast the old site can send its files and how fast the new database imports. The summary now shows how long each step took.
 - Finding the server's IP address by itself (`dig +short $(hostname)`). The test machine's name has no public address, so only unit tests with sample `dig` and resolver answers cover it.
 - Very large sites. The test site is about 390 MB: 197 MB in 3,843 files and a 189 MB database.
+
+## 1.5.0: starting fresh after a failed attempt
+
+Checked with unit tests (`tests/test_state.py`, `FreshStartTests`) and by
+running the built `wpmigrate.pyz` in a pseudo-terminal with `e2e/drive.py`:
+
+- A run that stopped part of the way, run again with Enter at the new
+  question, continues where it stopped (unchanged behaviour; the scenarios that
+  resume now expect the new question).
+- Choosing "Start again from the very beginning" (or `--fresh` /
+  `WPMIGRATE_FRESH=1`) asks the site questions again and runs every stage from
+  the start. `download/`, `reprint-state/`, `tools/` and the cookies are
+  emptied, `state.json` becomes `state-abandoned-<date>.json`, and `backups/`
+  and the log are untouched.
+- With an earlier attempt that had moved an old site and filled the database,
+  the tool lists both and says it leaves them as they are.
+- The helper plugin installed by the earlier attempt, and its Migration Token
+  ID, are carried over so the end of the new run still removes them.
+- A damaged `state.json` with `--fresh` is set aside as
+  `state-damaged-<date>.json` instead of stopping the run.
+- `--fresh` with `--resume yes` is refused as contradictory.
+
+The full Docker environment was not rebuilt for this change: starting fresh
+only touches the tool's private folder before any site is contacted, and every
+later stage is the same code a first run uses.
+

@@ -22,7 +22,10 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
     if state.get("auth_scheme") == "connection-token":
         steps.append("Go to Tools → Reprint Server, empty the Connection token box and click Save connection token.")
     else:
-        steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID {state.get('enrolled_key_id') or state.get('key_id')}.")
+        ids = [state.get("enrolled_key_id") or state.get("key_id")]
+        ids += [key for key in state.get("earlier_key_ids") or [] if key not in ids]
+        ids = [str(key) for key in ids if key]
+        steps.append(f"Go to Tools → Reprint Server, open Manage client access, and click Remove Migration Token next to the ID{'s' if len(ids) > 1 else ''} {', '.join(ids)}.")
     if state.get("plugin_installed_by_tool"):
         steps.append("Go to Plugins, click Deactivate under Reprint, then Delete.")
     ctx.emit(Status.ACTION_REQUIRED, f"Your original site could not be tidied up automatically ({reason}). Please do this yourself:", action_required="\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1)))
@@ -57,6 +60,12 @@ def stage_cleanup_source(ctx: Context) -> None:
             key_id = state.get("enrolled_key_id") or state.get("key_id")
             removed = site.remove_migration_token(key_id) if key_id else False
             ctx.info("Disconnected this server from your original site." if removed else "This server's access was already gone from your original site.")
+        # Access granted by an earlier attempt that was started over.
+        for earlier in state.get("earlier_key_ids") or []:
+            if earlier == (state.get("enrolled_key_id") or state.get("key_id")):
+                continue
+            if site.remove_migration_token(earlier):
+                ctx.info("Also removed the access left over from the earlier attempt.")
         if state.get("plugin_installed_by_tool") and state.get("reprint_plugin"):
             site.deactivate_and_delete(state.get("reprint_plugin"))
             ctx.info("Removed the helper plugin from your original site.")

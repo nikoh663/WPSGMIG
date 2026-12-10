@@ -25,7 +25,7 @@
  },
  "steps": [
   {
-   "expect": "Continue it\\?",
+   "expect": "did not finish. What would you like to do\\?",
    "send": "\n"
   },
   {

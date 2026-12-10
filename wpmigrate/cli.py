@@ -205,7 +205,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("--keep-downloads", action="store_true", help="keep the downloaded database file and login cookies at the end")
     add("--file-layout", choices=("move", "copy"), help="move the downloaded files into the folder (default, fast) or copy them (needs twice the space)")
     add("--non-interactive", action="store_true", help="never ask; stop if an answer is missing")
-    add("--resume", choices=("yes", "no"), help="continue an unfinished copy started from this folder")
+    add("--resume", choices=("yes", "no"), help="continue an unfinished copy started from this folder (yes), or copy a different site (no)")
+    add("--fresh", action="store_true", help="start again from the very beginning and forget everything from an earlier, unfinished attempt (answers, progress, download)")
     return parser
 
 
@@ -217,7 +218,7 @@ _ENV_KEYS = {
     "user_agent": "WPMIGRATE_USER_AGENT", "file_layout": "WPMIGRATE_FILE_LAYOUT", "reuse_old_db": "WPMIGRATE_REUSE_OLD_DB", "skip_backups": "WPMIGRATE_SKIP_BACKUPS", "install_plugins": "WPMIGRATE_INSTALL_PLUGINS", "server_ip": "WPMIGRATE_SERVER_IP", "db_file": "WPMIGRATE_DB_FILE", "resume": "WPMIGRATE_RESUME",
 }
 _ENV_FLAGS = {"allow_http": "WPMIGRATE_ALLOW_HTTP", "keep_downloads": "WPMIGRATE_KEEP_DOWNLOADS", "manual": "WPMIGRATE_MANUAL",
-              "non_interactive": "WPMIGRATE_NON_INTERACTIVE", "replace_tables": "WPMIGRATE_REPLACE_TABLES", "subdomain_ready": "WPMIGRATE_SUBDOMAIN_READY"}
+              "non_interactive": "WPMIGRATE_NON_INTERACTIVE", "replace_tables": "WPMIGRATE_REPLACE_TABLES", "subdomain_ready": "WPMIGRATE_SUBDOMAIN_READY", "fresh": "WPMIGRATE_FRESH"}
 
 
 def apply_environment(args: argparse.Namespace, environ: dict[str, str]) -> None:
@@ -252,7 +253,9 @@ def presets_from(args: argparse.Namespace) -> dict[str, Any]:
     if args.skip_backups:
         presets["copy_extra_files"] = "none" if args.skip_backups == "yes" else "all"
     if args.resume:
-        presets["resume"] = args.resume == "yes"
+        presets["previous_run"] = "continue" if args.resume == "yes" else "other"
+        if args.resume == "yes":
+            presets["continue_or_fresh"] = "continue"
     if args.non_interactive:
         presets.setdefault("create_dest_folder", True)
         presets.setdefault("copy_again", True)
@@ -283,6 +286,8 @@ def main(argv: list[str] | None = None) -> int:
             ipaddress.ip_address(args.server_ip)
         except ValueError:
             parser.error(f"--server-ip: {args.server_ip} is not an IP address")
+    if args.fresh and args.resume == "yes":
+        parser.error("--fresh and --resume yes contradict each other: choose one")
     if args.db_file and not Path(os.path.expanduser(args.db_file)).is_file():
         parser.error(f"--db-file: there is no file at {args.db_file}")
     try:
@@ -316,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         install_plugins_given=bool(args.install_plugins),
         server_ip=args.server_ip,
         db_file=Path(os.path.expanduser(args.db_file)).resolve() if args.db_file else None,
+        fresh=bool(args.fresh),
     )
     system = LocalSystem()
     ctx = Context(system=system, prompter=prompter, sink=renderer, options=options, secrets=secrets, redactor=redactor)
@@ -342,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     renderer.end_live()
     if ctx.paths is not None and code != 0:
         renderer.hint(f"  A detailed log is in {ctx.paths.log_file}")
+        if code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
+            renderer.hint("  Run me again to pick up where I stopped, or with --fresh to start again from the very beginning.")
     if terminal.detached:
         # The terminal is gone; make sure the final flush cannot fail.
         devnull = os.open(os.devnull, os.O_WRONLY)
