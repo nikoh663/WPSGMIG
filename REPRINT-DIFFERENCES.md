@@ -66,6 +66,33 @@ field name the tool uses was taken from that source and from each command's
      WP-CLI cannot run: it checks one record per step and took more than 20
      minutes on a real 467 MB database, against a few seconds for WP-CLI.
 
+6. **`db-apply` copies the dump as the source server wrote it.**
+   - What the docs say: nothing about moving between MySQL and MariaDB
+     versions.
+   - What happened: a site whose database runs on MySQL 8 stopped the import
+     on MariaDB 10.11 with "Unknown collation: 'utf8mb4_0900_as_cs'", because
+     the dump carries `SHOW CREATE TABLE` output unchanged. Reproduced with
+     wpmigrate 1.3.9 (`e2e/results/21-before-mysql8-to-mariadb.txt`).
+   - Workaround: before `db-apply` the tool rewrites the dump for the
+     destination server (collations, character sets, `CREATE DATABASE`/`USE`,
+     `DEFINER`), keeping Reprint's group markers so the import can still
+     resume. Rows are copied byte for byte.
+
+7. **`db-apply` and dumps from other tools.** These came up while making the
+   tool import a file the person supplies (phpMyAdmin or mysqldump):
+   - A statement that is entirely inside executable comments, such as
+     mysqldump's `/*!40101 SET NAMES utf8mb4 */;` or its views, is skipped,
+     and a group holding only such statements fails with "db.sql contains an
+     SQL group with no complete statement". The tool unwraps these
+     statements.
+   - Addresses are only rewritten in values written as `FROM_BASE64('...')`,
+     as Reprint's own exporter writes them. Ordinary quoted strings keep the
+     old address. The tool changes the address in such a file afterwards with
+     WP-CLI's `search-replace`.
+   - Views and triggers are not copied by the exporter at all (only base
+     tables), so a site's views and triggers have to come from a dump made
+     with another tool.
+
 ## Not Reprint, but worth knowing
 
 - The `reprint.phar` download from wordpress.org could not be tested, because

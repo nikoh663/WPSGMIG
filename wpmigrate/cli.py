@@ -188,10 +188,11 @@ def build_parser() -> argparse.ArgumentParser:
     add("--db-host", metavar="HOST", help="database host for the copied site (default: localhost)")
     add("--db-name", metavar="NAME", help="database name for the copied site")
     add("--db-user", metavar="USER", help="database user for the copied site")
+    add("--db-file", metavar="PATH", help="import this database file (.sql or .sql.gz, for example one you fixed after an import error) instead of the downloaded one")
     add("--replace-tables", action="store_true", default=None, help="confirm replacing tables in that database")
     add("--reuse-old-db", choices=("yes", "no"), help="use the removed site's database details")
     add("--other-files", choices=("backup", "with_old", "move", "remove", "leave"), help="what to do with non-WordPress files in the folder (with_old: move them along with a kept old site; move: to --other-files-folder)")
-    add("--install-plugins", metavar="LIST", help="plugins to install and activate once the copy works, comma separated (slugs, .zip files or https:// .zip addresses)")
+    add("--install-plugins", metavar="LIST", help="instead of the standard plugins: plugins to install and activate once the copy works, comma separated (slugs, .zip files or https:// .zip addresses)")
     add("--server-ip", metavar="IP", help="this server's IP address for the hosts-file line (found automatically when not given)")
     add("--other-files-folder", metavar="PATH", help="where --other-files move puts them")
     add("--skip-backups", choices=("yes", "no"), help="leave leftover backups out of the copy (yes, the default) or copy all of them (no)")
@@ -213,7 +214,7 @@ _ENV_KEYS = {
     "existing_site": "WPMIGRATE_EXISTING_SITE", "confirm_domain": "WPMIGRATE_CONFIRM_DOMAIN", "old_site_folder": "WPMIGRATE_OLD_SITE_FOLDER",
     "db_host": "WPMIGRATE_DB_HOST", "db_name": "WPMIGRATE_DB_NAME", "db_user": "WPMIGRATE_DB_USER", "other_files": "WPMIGRATE_OTHER_FILES",
     "cleanup_source": "WPMIGRATE_CLEANUP_SOURCE", "php": "WPMIGRATE_PHP", "reprint_phar": "WPMIGRATE_REPRINT_PHAR",
-    "user_agent": "WPMIGRATE_USER_AGENT", "file_layout": "WPMIGRATE_FILE_LAYOUT", "reuse_old_db": "WPMIGRATE_REUSE_OLD_DB", "skip_backups": "WPMIGRATE_SKIP_BACKUPS", "install_plugins": "WPMIGRATE_INSTALL_PLUGINS", "server_ip": "WPMIGRATE_SERVER_IP", "resume": "WPMIGRATE_RESUME",
+    "user_agent": "WPMIGRATE_USER_AGENT", "file_layout": "WPMIGRATE_FILE_LAYOUT", "reuse_old_db": "WPMIGRATE_REUSE_OLD_DB", "skip_backups": "WPMIGRATE_SKIP_BACKUPS", "install_plugins": "WPMIGRATE_INSTALL_PLUGINS", "server_ip": "WPMIGRATE_SERVER_IP", "db_file": "WPMIGRATE_DB_FILE", "resume": "WPMIGRATE_RESUME",
 }
 _ENV_FLAGS = {"allow_http": "WPMIGRATE_ALLOW_HTTP", "keep_downloads": "WPMIGRATE_KEEP_DOWNLOADS", "manual": "WPMIGRATE_MANUAL",
               "non_interactive": "WPMIGRATE_NON_INTERACTIVE", "replace_tables": "WPMIGRATE_REPLACE_TABLES", "subdomain_ready": "WPMIGRATE_SUBDOMAIN_READY"}
@@ -250,8 +251,6 @@ def presets_from(args: argparse.Namespace) -> dict[str, Any]:
         presets["cleanup_source"] = args.cleanup_source == "yes"
     if args.skip_backups:
         presets["copy_extra_files"] = "none" if args.skip_backups == "yes" else "all"
-    if args.install_plugins:
-        presets["install_plugins"] = args.install_plugins
     if args.resume:
         presets["resume"] = args.resume == "yes"
     if args.non_interactive:
@@ -284,8 +283,11 @@ def main(argv: list[str] | None = None) -> int:
             ipaddress.ip_address(args.server_ip)
         except ValueError:
             parser.error(f"--server-ip: {args.server_ip} is not an IP address")
+    if args.db_file and not Path(os.path.expanduser(args.db_file)).is_file():
+        parser.error(f"--db-file: there is no file at {args.db_file}")
     try:
-        install_plugins = destination.parse_plugin_list(args.install_plugins or "")
+        plugins_text = (args.install_plugins or "").strip()
+        install_plugins = [] if plugins_text.lower() in ("none", "no", "-") else destination.parse_plugin_list(plugins_text)
     except ValueError as error:
         parser.error(f"--install-plugins: {error}")
     terminal = Terminal(sys.stdout)
@@ -311,7 +313,9 @@ def main(argv: list[str] | None = None) -> int:
         keep_downloads=bool(args.keep_downloads),
         file_layout=args.file_layout or "move",
         install_plugins=tuple(install_plugins),
+        install_plugins_given=bool(args.install_plugins),
         server_ip=args.server_ip,
+        db_file=Path(os.path.expanduser(args.db_file)).resolve() if args.db_file else None,
     )
     system = LocalSystem()
     ctx = Context(system=system, prompter=prompter, sink=renderer, options=options, secrets=secrets, redactor=redactor)

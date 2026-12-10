@@ -1,6 +1,6 @@
 # Verification
 
-Each scenario was run end to end with `wpmigrate.pyz`. All scenarios were run again on version 1.3.9. The
+Each scenario was run end to end with `wpmigrate.pyz`. All scenarios were run again on version 1.3.9. Version 1.4.0 (database import fixes) was checked with scenarios 20 to 23 below and with scenarios 1, 9, 17 and 19 again; 1.4.1 with scenarios 24 and 25 and scenario 1 again; 1.4.2 with scenario 26 and scenarios 1 and 20 again. The
 tool ran as an unprivileged user (`wpuser`) inside a pseudo-terminal, typing
 answers the way a person would. The full output of each run is in
 `e2e/results/`, followed by independent checks made with curl, WP-CLI and SQL.
@@ -11,7 +11,14 @@ answers the way a person would. The full output of each run is in
   `DISALLOW_FILE_MODS`).
 - A destination web server that serves `/home/wpuser/www/<domain>/public_html`
   over HTTPS, with Apache `SymLinksIfOwnerMatch` and running as another user.
-- A separate database server.
+- A separate database server (MariaDB 10.11).
+- A MariaDB 11.4 copy of that database (`e2e/env/setup-mariadb11.sh`,
+  switched with `use-mariadb11.sh on|off`) and a MySQL 8.0 destination
+  database (`e2e/env/reset-dest-mysql8.sh`, `--db-host=172.30.0.15`).
+- For the database import checks (1.4.0): a third source, `src-c.test`, whose
+  database runs on MySQL 8.0 (`e2e/env/setup-mysql8.sh`). It has a plugin-style
+  table with `utf8mb4_0900_ai_ci` and a `utf8mb4_0900_as_cs` column, and a view
+  and a trigger with `DEFINER=root@%`.
 
 | # | Scenario from the spec | Output | Result |
 |---|---|---|---|
@@ -35,11 +42,19 @@ answers the way a person would. The full output of each run is in
 | 17 | `--install-plugins` with two plugin zips and one directory slug | run by hand with the non-interactive command from the README | Pass. After the copy answered, both zip plugins were installed and active (their activation hooks ran), and the copy still answered 200. The slug could not be downloaded because wordpress.org is blocked on the test machine: the tool warned, named it, printed the command to retry, and finished normally. |
 | 18 | Wrong database password, then the right one | `19-wrong-db-password.txt` | Pass. The host is not asked for. After the wrong password the tool says it was not accepted and offers: type them again, change the host, or stop. Enter kept the name and user, the right password connected, and the site loads. The summary ends with the hosts-file line `172.30.0.20 dest.test www.dest.test` (given with `--server-ip`, and confirmed by asking that web server for the site). |
 | 19 | Plugins asked for during setup: one already active on the old site, one there but inactive, one new, one that does not exist | `20-plugins.txt` | Pass. The tool lists each plugin with its result: "was already installed and active", "was already installed; now active", "installed and activated", and "could not be installed" with WP-CLI's reason and the retry command. All three real plugins are active on the copy afterwards. Added after a real run showed nothing about plugins. |
+| 20 | MySQL 8 site into a MariaDB database, before the fix (1.3.9) | `21-before-mysql8-to-mariadb.txt` | The failure reproduced: "Importing the database failed: The target database statement failed: Unknown collation: 'utf8mb4_0900_as_cs'", exit 13. |
+| 21 | Same site with 1.4.0 | `21-mysql8-to-mariadb.txt` | Pass. The tool says it changed `utf8mb4_0900_ai_ci → utf8mb4_unicode_520_ci` and `utf8mb4_0900_as_cs → utf8mb4_bin`, the import finishes and the copy loads. In the copy the table and columns use those collations, and a row containing the text `COLLATE utf8mb4_0900_ai_ci` is unchanged. Preparing the file took 0.1 s. |
+| 22 | An import error the tool cannot fix (a MySQL 8 functional index, `KEY ((lower(email)))`), stop, fix the file by hand, run again | `22a-import-error-stop.txt`, `22b-import-fixed-copy.txt` | Pass. The tool shows MariaDB's message, what it means, "line 108 of .../database-to-fix.sql (table wp_mysql8_fx)" with the lines around it and the failing one marked, how to fix it, and the `nano +108 ...` and `scp ...` commands. "Stop here" exits with 13. After the line was fixed with sed, the next run shows the problem again ("Last time, ..."), Enter takes the fixed file, and the import and the rest of the copy finish. The table has the plain index and the copy loads. |
+| 23 | `--db-file` with a gzipped mysqldump of the MySQL 8 database (`--databases --triggers --routines`) | `23-db-file-mysqldump.txt` | Pass. The tool lists what it changed in the file: collations, 3 `CREATE DATABASE`/`USE` statements left out, 2 definers set to the copy's user, 1 trigger added after the tables. In the copy the view and the trigger belong to `site_new@%` and the trigger fires; `home` and `siteurl` are https://dest.test (changed by WP-CLI, 11 replacements) and no post still has the old address. |
+| 24 | The real failure: a site on MariaDB 11.4 into a MySQL 8.0 database, before the fix (1.3.9) | `24-before-mariadb11-to-mysql8.txt` | Reproduced: "Unknown collation: 'utf8mb4_uca1400_ai_ci'", exit 13 (the real run hit `utf8mb3_uca1400_ai_ci`; the test site has both). MariaDB 10.11 knows the `uca1400` collations, so a MariaDB destination cannot show this. |
+| 25 | Same site with 1.4.1, plugins saved from an earlier run | `24-mariadb11-to-mysql8-plugins-saved.txt` | Pass. No plugin question; "Once the copy works I will install and activate wpm-test-ai, wpm-test-cache", and both are installed and active at the end. The tool reports `utf8mb4_uca1400_ai_ci → utf8mb4_unicode_520_ci` and `utf8mb3_uca1400_ai_ci → utf8mb3_unicode_520_ci`; in the copy the tables use those collations, the row is intact, and the copy loads. Scenario 1 (nothing saved) still asks once and saves the answer. |
+| 26 | 1.4.3: nothing given on the command line, Enter at the plugin screen | `25-default-plugins.txt` (and 01, 20 again) | Pass. The tool lists the built-in plugins and asks "Install them? (Answer n to leave them out.) [Y/n]"; Enter keeps them. The test machine cannot reach wordpress.org, so each one is reported as "could not be installed" with the retry command, and the copy finishes. Scenario 20 (`--install-plugins` with zips) installs and lists each one without asking. |
+| 27 | 1.4.3: helper plugin already installed on the original site, `n` at the plugin screen | `26-plugins-opt-out-helper-already-there.txt` | Pass. "Fine, I will not install any plugins on the copy." At the end the tool removes the helper plugin from the original site even though it was there before the run ("Removed the helper plugin from your original site"), and WP-CLI on the original site shows it is not installed. |
 
 Extra runs for the layout decision: `10-layout-link.txt` (symlinks: 403,
 removed from the tool) and `11-layout-copy.txt` (copy: works, no symlinks).
 
-Unit tests: 59 pass on Python 3.13 and on Python 3.10.
+Unit tests: 103 pass on Python 3.13 and on Python 3.10. A 422 MB generated dump in the transfer engine's format is prepared in about 4 seconds.
 
 ## Bugs found and fixed during testing
 
@@ -50,6 +65,10 @@ Unit tests: 59 pass on Python 3.13 and on Python 3.10.
 WordPress block to match the new address's path, and a unit test covers it.
 
 ## Not tested
+
+- The database import fixes against MySQL 5.7 or MariaDB 11 as the
+  destination; unit tests cover the collation choices for MySQL 5.7
+  (`utf8mb3` to `utf8`, MariaDB's `uca1400` collations).
 
 - Downloading `reprint.phar` and the plugin from wordpress.org is blocked from
   the test machine, so the tests pass a phar built from the v0.11.8 tag with

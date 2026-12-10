@@ -66,15 +66,21 @@ extensions (all common on hosting). It runs as your normal hosting user and does
      remove them; or leave them. Files the host puts there, such as
      `.well-known`, `cgi-bin` and `Default.html`, are left alone.
 8. Imports the database, puts the files in place, writes `wp-config.php`, and
-   checks that WordPress starts.
-9. Removes this server's access and the plugin from the old site (the plugin
-   only if this tool installed it).
-10. Installs and activates the plugins you chose on the copy once it works,
-    the same as `wp plugin install <plugins> --activate`. It asks which ones
-    during setup (it remembers your last answer; `none` for none), or takes
-    them from `--install-plugins`. Each plugin's result is shown: installed
-    and activated, already there (and now active), or not installed, with
-    the command to retry.
+   checks that WordPress starts. See [The database import](#the-database-import)
+   for what it changes in the database file first, and what happens when the
+   import fails.
+9. Removes this server's access and the Reprint plugin from the old site,
+   also when the plugin was already there before the run.
+10. Installs and activates the standard plugins on the copy once it works,
+    the same as `wp plugin install <plugins> --activate`. The list is built
+    in (`DEFAULT_PLUGINS` in `wpmigrate/constants.py`). During setup the tool
+    shows it and asks "Install them?": Enter installs them, `n` leaves them
+    out. `--install-plugins` gives another list for a run (`none` for none)
+    and skips the question; an unattended run installs the standard ones.
+    When you continue an attempt started with 1.4.3 or earlier, the tool
+    asks again, because the choice saved then is not about this list.
+    Each plugin's result is shown: installed and activated, already there
+    (and now active), or not installed, with the command to retry.
 11. Prints a summary of what to check next, and where the time went. It ends
     with a hosts-file line in yellow, such as
     `203.0.113.10 example.com www.example.com`, so you can see the copy on
@@ -102,16 +108,17 @@ Type them when asked, or set `WPMIGRATE_ADMIN_PASSWORD` and
 `WPMIGRATE_DB_PASSWORD`. The tool removes those from its environment as soon as
 it has read them.
 
-The tool asks which plugins to install on the copy. To answer in advance,
-list their slugs (or .zip files) after `--install-plugins`, separated by
-commas. Add it to the end of the run command:
+The standard plugins are installed on every copy unless you answer `n` when
+the tool lists them. To
+use other ones for a run, list their slugs (or .zip files) after
+`--install-plugins`, separated by commas, or `none` for none:
 
 ```
 python3 ~/wpmigrate.pyz --install-plugins akismet,wordfence
 ```
 
-Set `WPMIGRATE_INSTALL_PLUGINS=akismet,wordfence` in your shell profile to have
-it on every run. If an install fails, the copy is kept and the tool prints the
+Set `WPMIGRATE_INSTALL_PLUGINS=...` in your shell profile to use another list
+on every run. If an install fails, the copy is kept and the tool prints the
 command to try again.
 
 Example of a run with no questions:
@@ -121,6 +128,59 @@ WPMIGRATE_ADMIN_PASSWORD=... WPMIGRATE_DB_PASSWORD=... python3 ~/wpmigrate.pyz \
   --non-interactive --source https://example.com --user admin \
   --db-name site_db --db-user site_user --replace-tables
 ```
+
+## The database import
+
+Before importing, the tool checks the database file against the database
+server here and fixes what would stop the import. It says what it changed:
+
+- **Collations and character sets this server does not have.** A site from
+  MySQL 8 often has tables with `utf8mb4_0900_ai_ci`, which MariaDB and
+  MySQL 5.7 refuse ("Unknown collation"). They become the closest collation
+  the server has: `utf8mb4_unicode_520_ci` (or `utf8mb4_unicode_ci`,
+  `utf8mb4_general_ci`) for case-insensitive ones, `utf8mb4_bin` for
+  case-sensitive ones. MariaDB 10.10 and later name their collations
+  `utf8mb4_uca1400_ai_ci` and `utf8mb3_uca1400_ai_ci`, which MySQL does not
+  know; they become `utf8mb4_unicode_520_ci` and `utf8mb3_unicode_520_ci`
+  (or `utf8_unicode_ci` on MySQL 5.7). `utf8mb3` on servers that only know
+  `utf8` is handled the same way.
+  The tool asks the server which ones it has, so nothing is changed that
+  already works.
+- **`CREATE DATABASE`, `ALTER DATABASE`, `DROP DATABASE` and `USE`** are left
+  out. The copy always goes into the database you chose.
+- **`DEFINER=user@host`** on views, triggers, stored routines and events
+  becomes `DEFINER=CURRENT_USER`, the database user of the copy. Creating them
+  for another user needs privileges a hosting account does not have.
+- From files made with mysqldump or phpMyAdmin also: `LOCK TABLES`, and the
+  replication settings `SQL_LOG_BIN` and `GTID_PURGED`, which only an
+  administrator may set. Triggers and routines written between `DELIMITER`
+  lines are added after the tables.
+
+Only statements that define things are looked at, and only outside quoted
+text: the rows (posts, options and so on) are never changed. The transfer
+engine copies tables only, not views or triggers, so the definer fix matters
+for a file you supply yourself.
+
+**When the import still fails**, the tool shows what the database server
+said, what it means in plain words, the line in the file with the lines
+around it, and what usually fixes it. It saves the database (with its own
+fixes already in it) as `~/.wpmigrate/sites/<site>/database-to-fix.sql` and
+prints the commands to edit it on the server (`nano +<line> ...`) or to
+download it (`scp ...`). Then it asks:
+
+1. **Import a fixed copy.** Give the path of the fixed file; Enter takes
+   `database-to-fix.sql`, so you can fix it in place from another terminal.
+   A `.sql` or `.sql.gz` file works, also one exported with phpMyAdmin or
+   mysqldump. It is checked and fixed the same way, imported from the start,
+   and the old address in it is changed to the new one afterwards.
+2. **Try the same import again**, for example after changing something in
+   your hosting panel.
+3. **Stop here.** Run the tool again when the file is fixed: it shows the
+   problem again and asks the same question. Everything else is kept.
+
+`--db-file PATH` imports that file instead of the downloaded database, also
+in an unattended run (`--non-interactive` stops with the explanation instead
+of asking).
 
 ## Exit codes
 
@@ -145,8 +205,8 @@ tool writes no PHP files of its own into the website folder.
 
 - **Passwords:** never written to the state file or the log, and removed from
   all log and error output.
-- **After a successful copy:** the database dump and the login cookies are
-  deleted, unless you pass `--keep-downloads`.
+- **After a successful copy:** the database dump, `database-to-fix.sql` and
+  the login cookies are deleted, unless you pass `--keep-downloads`.
 - **After the old site is tidied up:** Reprint's working folder and the
   download are deleted too, because Reprint's own state holds the database
   password in plain text.

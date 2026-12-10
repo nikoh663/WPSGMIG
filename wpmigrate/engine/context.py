@@ -47,7 +47,9 @@ class Options:
     keep_downloads: bool = False
     file_layout: str = "move"
     install_plugins: tuple[str, ...] = ()
+    install_plugins_given: bool = False  # --install-plugins was used (also "none")
     server_ip: str | None = None
+    db_file: Path | None = None
     sleep: Callable[[float], None] = time.sleep
 
 

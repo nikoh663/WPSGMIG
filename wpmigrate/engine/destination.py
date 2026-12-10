@@ -148,6 +148,78 @@ def check_database(system: System, php: str, *, host: str, name: str, user: str,
     return DatabaseCheck(True, version=str(data.get("version", "")), prefix_tables=tuple(data.get("prefix_tables", [])), table_count=int(data.get("table_count", 0)))
 
 
+# One script for the other database jobs around the import. Input (JSON on
+# stdin): the connection details, an "action" and its arguments.
+_DB_TASK = r"""
+$c = json_decode(stream_get_contents(STDIN), true);
+mysqli_report(MYSQLI_REPORT_OFF);
+$host = $c['host']; $port = null; $socket = null;
+if (preg_match('/^(.*):(\/.*)$/', $host, $m)) { $host = $m[1]; $socket = $m[2]; }
+elseif (preg_match('/^(.*):(\d+)$/', $host, $m)) { $host = $m[1]; $port = (int) $m[2]; }
+$link = @mysqli_connect($host, $c['user'], $c['password'], $c['name'], $port, $socket);
+if (!$link) { echo json_encode(array('ok' => false, 'errno' => mysqli_connect_errno(), 'error' => mysqli_connect_error())); exit(0); }
+$out = array('ok' => true, 'version' => mysqli_get_server_info($link));
+if ($c['action'] === 'support') {
+    $rows = array();
+    $result = mysqli_query($link, 'SHOW COLLATION');
+    if (!$result) { echo json_encode(array('ok' => false, 'errno' => mysqli_errno($link), 'error' => mysqli_error($link))); exit(0); }
+    while ($row = mysqli_fetch_assoc($result)) { $rows[] = array($row['Collation'], $row['Charset'], $row['Default']); }
+    $out['collations'] = $rows;
+} elseif ($c['action'] === 'position') {
+    $out['offset'] = null;
+    $like = mysqli_real_escape_string($link, addcslashes($c['prefix'], '\\_%')) . '%';
+    $result = mysqli_query($link, "SHOW TABLES LIKE '" . $like . "'");
+    while ($result && ($row = mysqli_fetch_row($result))) {
+        $position = mysqli_query($link, 'SELECT `file_byte_offset` FROM `' . str_replace('`', '``', $row[0]) . '` WHERE `id` = 1');
+        if ($position && ($value = mysqli_fetch_row($position)) && $value[0] !== null) { $out['offset'] = (int) $value[0]; }
+    }
+} elseif ($c['action'] === 'forget_position') {
+    $like = mysqli_real_escape_string($link, addcslashes($c['prefix'], '\\_%')) . '%';
+    $result = mysqli_query($link, "SHOW TABLES LIKE '" . $like . "'");
+    $tables = array();
+    while ($result && ($row = mysqli_fetch_row($result))) { $tables[] = $row[0]; }
+    foreach ($tables as $table) {
+        if (!mysqli_query($link, 'DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`')) {
+            echo json_encode(array('ok' => false, 'errno' => mysqli_errno($link), 'error' => mysqli_error($link))); exit(0);
+        }
+    }
+    $out['dropped'] = count($tables);
+} elseif ($c['action'] === 'run') {
+    $done = 0;
+    foreach ($c['statements'] as $index => $statement) {
+        if (!mysqli_query($link, $statement)) {
+            $out = array('ok' => false, 'errno' => mysqli_errno($link), 'error' => mysqli_error($link), 'index' => $index, 'done' => $done);
+            break;
+        }
+        $done++;
+    }
+    if ($out['ok']) { $out['done'] = $done; }
+}
+echo json_encode($out);
+"""
+
+
+@dataclass(frozen=True)
+class DatabaseTask:
+    ok: bool
+    data: dict
+    error: str = ""
+    errno: int = 0
+
+
+def database_task(system: System, php: str, *, host: str, name: str, user: str, password: str, action: str, **arguments: object) -> DatabaseTask:
+    """Run one of the jobs in _DB_TASK against the destination database."""
+    payload = json.dumps({"host": host, "name": name, "user": user, "password": password, "action": action, **arguments})
+    result = system.run([php, "-d", "display_errors=stderr", "-d", "memory_limit=512M", "-r", _DB_TASK], stdin_text=payload, timeout=3600)
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    if not lines:
+        return DatabaseTask(False, {}, error=(result.stderr.strip() or "no answer from the database")[:300])
+    data = json.loads(lines[-1])
+    if not data.get("ok"):
+        return DatabaseTask(False, data, error=str(data.get("error", "")), errno=int(data.get("errno") or 0))
+    return DatabaseTask(True, data)
+
+
 def explain_database_error(check: DatabaseCheck) -> str:
     """Plain-language reason for a failed connection."""
     if check.errno == 1045:
@@ -251,6 +323,21 @@ def temporary_address_replacements(new_url: str) -> list[tuple[str, str]]:
         (TEMPORARY_ADDRESS.replace("/", "\\/"), new_url.replace("/", "\\/")),
         (temporary_host, parts.netloc + parts.path),
     ]
+
+
+def old_address_replacements(old_host: str, target: str) -> list[tuple[str, str]]:
+    """Search and replace pairs that turn the old site's address into ``target``.
+
+    Both schemes, and the JSON-escaped form used in block attributes. The bare
+    host name is not replaced, so e-mail addresses at the old domain stay.
+    """
+    target = target.rstrip("/")
+    pairs = []
+    for scheme in ("https", "http"):
+        old = f"{scheme}://{old_host}"
+        pairs.append((old, target))
+        pairs.append((old.replace("/", "\\/"), target.replace("/", "\\/")))
+    return pairs
 
 
 # WP-CLI's search-replace leaves tables without a primary key alone. This

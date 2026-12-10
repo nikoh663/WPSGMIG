@@ -10,13 +10,15 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from wpmigrate import constants
+from wpmigrate.engine import dbimport
 from wpmigrate.engine import destination as dest
 from wpmigrate.engine import wpconfig
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import Cancelled, DestinationFailed
 from wpmigrate.engine.http import HttpClient
 from wpmigrate.engine.php import parse_version
-from wpmigrate.engine.prompts import Choice, ChoiceQuestion, ConfirmQuestion, SecretQuestion, TextQuestion, TypeToConfirmQuestion, WaitQuestion
+from wpmigrate.engine.prompts import NoAnswerAvailable, Choice, ChoiceQuestion, ConfirmQuestion, SecretQuestion, TextQuestion, TypeToConfirmQuestion, WaitQuestion
 from wpmigrate.engine.reprint import ReprintRunner
 from wpmigrate.engine.stages_source import reprint_runner
 from wpmigrate.engine.system import LocalSystem
@@ -552,32 +554,25 @@ def _apply_database(ctx: Context, runner: ReprintRunner) -> None:
     steps = dest.address_rewrite_steps(runner.api_url, new_url) if new_url.rstrip("/") != (source_home or "").rstrip("/") else [[]]
     secret = [f"--target-pass={db_password(ctx)}"]
     if not state.get("db_applied"):
-        ctx.info("Importing the database" + (f" and changing the address to {new_url}" if steps[0] else "") + "...")
-        with ctx.timed("importing the database"):
-            result = runner.run_to_completion([*runner.base_args("db-apply"), *target, *steps[0]], stage="deploy", secret_args=secret, progress_label="Importing the database")
-        if result.exit_code != 0:
-            raise DestinationFailed(
-                f"Importing the database failed: {result.error or 'no details'}",
-                f"Check that the database user may create tables, then run the tool again. Details are in {ctx.p.log_file}.",
-                code=result.error_code,
-            )
+        def run_import():
+            ctx.info("Importing the database" + (f" and changing the address to {new_url}" if steps[0] else "") + "...")
+            with ctx.timed("importing the database"):
+                return runner.run_to_completion([*runner.base_args("db-apply"), *target, *steps[0]], stage="deploy", secret_args=secret, progress_label="Importing the database")
+
+        dbimport.import_database(ctx, run_import)
         state.set("db_applied", True)
         state.record_destructive("tables_replaced", database=database["name"], prefix=database["table_prefix"])
     state.set("address_two_steps", len(steps) > 1)
 
 
-def _finish_address(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
-    """Second half of a move into a subfolder of the same domain (see address_rewrite_steps).
+def _replace_in_database(ctx: Context, runner: ReprintRunner, folder: Path, pairs: list[tuple[str, str]], needle: str, label: str) -> None:
+    """Replace addresses everywhere in the copy's database (serialized data stays valid).
 
-    Uses WP-CLI's search-replace, which takes seconds. Only when WP-CLI cannot
-    be used does it fall back to the transfer engine, which is much slower.
+    Uses WP-CLI's search-replace, which takes seconds, plus a fixed script for
+    tables without a primary key. Only when WP-CLI cannot be used does it fall
+    back to the transfer engine, which is much slower.
     """
     state = ctx.st
-    if not state.get("address_two_steps") or state.get("db_address_finished"):
-        return
-    new_url = state.get("new_site_url").rstrip("/")
-    pairs = dest.temporary_address_replacements(new_url)
-    ctx.info(f"Changing the address to {new_url}...")
     try:
         cli = wp_cli(ctx)
     except DestinationFailed as error:
@@ -592,7 +587,6 @@ def _finish_address(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
                 break
             ctx.log(f"search-replace {old} -> {new}: {' '.join(result.stdout.strip().splitlines()[-1:])}")
         if problem is None:
-            needle = urllib.parse.urlsplit(dest.TEMPORARY_ADDRESS).netloc
             # eval-file (not eval) because only eval-file passes arguments to the code.
             script = ctx.p.tools / "replace-in-tables-without-key.php"
             LocalSystem.write_private_file(script, "<?php\n" + dest.NO_PRIMARY_KEY_REPLACE)
@@ -611,9 +605,10 @@ def _finish_address(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
         target = ["--target-engine=mysql", f"--target-host={host}", f"--target-user={database['user']}", f"--target-db={database['name']}"]
         if port:
             target.append(f"--target-port={port}")
+        rewrites = [arg for old, new in pairs if "\\/" not in old for arg in ("--rewrite-url", old, new)]
         result = runner.run_to_completion(
-            [*runner.base_args("db-rewrite-urls", fs_root=False), *target, "--rewrite-url", dest.TEMPORARY_ADDRESS, new_url],
-            stage="deploy", secret_args=[f"--target-pass={db_password(ctx)}"], progress_label="Updating the address",
+            [*runner.base_args("db-rewrite-urls", fs_root=False), *target, *rewrites],
+            stage="deploy", secret_args=[f"--target-pass={db_password(ctx)}"], progress_label=label,
         )
         if result.exit_code != 0:
             raise DestinationFailed(
@@ -621,6 +616,40 @@ def _finish_address(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
                 f"Run the tool again to retry. Details are in {ctx.p.log_file}.",
                 code=result.error_code,
             )
+
+
+def _address_from_file(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
+    """Change the old address in a database file the person supplied.
+
+    The import changes addresses only in rows written the way the download
+    writes them; a file from phpMyAdmin or mysqldump keeps the old address
+    until this step.
+    """
+    state = ctx.st
+    if not state.get("db_address_from_file") or state.get("db_file_address_done"):
+        return
+    new_url = state.get("new_site_url").rstrip("/")
+    target = dest.TEMPORARY_ADDRESS if state.get("address_two_steps") else new_url
+    old_host = urllib.parse.urlsplit(runner.api_url).netloc
+    pairs = dest.old_address_replacements(old_host, target)
+    if any(old.rstrip("/") == target for old, _ in pairs):
+        state.set("db_file_address_done", True)
+        return
+    ctx.info(f"Changing the address in your database file to {new_url}...")
+    _replace_in_database(ctx, runner, folder, pairs, old_host, "Updating the address")
+    state.set("db_file_address_done", True)
+
+
+def _finish_address(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
+    """Second half of a move into a subfolder of the same domain (see address_rewrite_steps)."""
+    state = ctx.st
+    if not state.get("address_two_steps") or state.get("db_address_finished"):
+        return
+    new_url = state.get("new_site_url").rstrip("/")
+    pairs = dest.temporary_address_replacements(new_url)
+    ctx.info(f"Changing the address to {new_url}...")
+    needle = urllib.parse.urlsplit(dest.TEMPORARY_ADDRESS).netloc
+    _replace_in_database(ctx, runner, folder, pairs, needle, "Updating the address")
     state.set("db_address_finished", True)
     ctx.info(f"The address is now {new_url} everywhere in the database.")
 
@@ -768,64 +797,42 @@ def _fix_rewrite_rules(ctx: Context, folder: Path) -> None:
         ctx.info(f"Adjusted .htaccess so links work under {path}.")
 
 
-def _settings_file(ctx: Context) -> Path:
-    return ctx.system.home() / ".wpmigrate" / "settings.json"
+# A list saved before this marker came from the old "ask once and remember"
+# design (often [] or "none"); such a list is not a decision about the
+# built-in plugins, so it is asked again.
+PLUGINS_DECISION = "1.4.4"
 
 
-def _saved_plugins(ctx: Context) -> list[str]:
-    try:
-        saved = json.loads(_settings_file(ctx).read_text(encoding="utf-8")).get("install_plugins") or []
-        return dest.parse_plugin_list(",".join(str(item) for item in saved))
-    except (OSError, ValueError, AttributeError):
-        return []
-
-
-def _save_plugins(ctx: Context, plugins: list[str]) -> None:
-    path = _settings_file(ctx)
-    try:
-        settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        if not isinstance(settings, dict):
-            settings = {}
-    except (OSError, ValueError):
-        settings = {}
-    settings["install_plugins"] = plugins
-    try:
-        LocalSystem.write_private_file(path, json.dumps(settings, indent=2))
-    except OSError as error:
-        ctx.log(f"could not save the plugin choice: {error}")
+def _plugins_decided(state) -> bool:
+    return state.get("plugins_wanted") is not None and state.get("plugins_decided_by") == PLUGINS_DECISION
 
 
 def choose_plugins(ctx: Context) -> None:
-    """Ask which plugins to install on the copy once it works (asked once, remembered)."""
+    """Which plugins to install on the copy once it works.
+
+    The built-in list (constants.DEFAULT_PLUGINS) is installed by default:
+    the person sees it and can opt out (Enter keeps it). --install-plugins
+    gives another list for the run ("none" for none) and skips the question;
+    an unattended run installs the built-in list.
+    """
     state = ctx.st
-    if state.get("plugins_wanted") is not None:
+    if _plugins_decided(state):
         return
-    if ctx.options.install_plugins:
+    if ctx.options.install_plugins_given:
         plugins = list(ctx.options.install_plugins)
     else:
-        saved = _saved_plugins(ctx)
-        default = ",".join(saved) if saved else "none"
-        plugins = None
-        for _ in range(3):
-            answer = ctx.prompter.ask_text(TextQuestion(
-                "install_plugins",
-                "Which plugins should I install and activate on the copy once it works?",
-                default=default,
-                help="Their names from the WordPress plugin directory, separated by commas, for example akismet,wordfence. Type none for none.",
-            )).strip()
-            if answer.lower() in ("", "none", "no", "-"):
-                plugins = []
-                break
+        plugins = list(constants.DEFAULT_PLUGINS)
+        if plugins:
+            ctx.note("Once the copy works, I will install and activate these plugins on it:\n" + "\n".join(f"• {_plugin_name(plugin)}" for plugin in plugins))
             try:
-                plugins = dest.parse_plugin_list(answer)
-                break
-            except ValueError as error:
-                ctx.warn(f"{error}. Please try again.")
-        if plugins is None:
-            plugins = []
-        _save_plugins(ctx, plugins)
-    state.set("plugins_wanted", plugins)
-    if plugins:
+                keep = ctx.prompter.confirm(ConfirmQuestion("install_default_plugins", "Install them? (Answer n to leave them out.)", default=True))
+            except NoAnswerAvailable:
+                keep = True
+            if not keep:
+                plugins = []
+                ctx.info("Fine, I will not install any plugins on the copy.")
+    state.update({"plugins_wanted": plugins, "plugins_decided_by": PLUGINS_DECISION})
+    if plugins and ctx.options.install_plugins_given:
         ctx.info(f"Once the copy works I will install and activate {', '.join(_plugin_name(plugin) for plugin in plugins)}.")
 
 
@@ -853,10 +860,13 @@ def _install_plugins(ctx: Context, folder: Path) -> None:
     undo the copy, which already works: the command to retry is printed.
     """
     state = ctx.st
+    if state.get("plugin_results"):
+        return
+    if not _plugins_decided(state):
+        # Continuing an attempt started on an older version: decide now.
+        choose_plugins(ctx)
     plugins = state.get("plugins_wanted")
-    if plugins is None:
-        plugins = list(ctx.options.install_plugins)
-    if not plugins or state.get("plugin_results"):
+    if not plugins:
         return
     ctx.info(f"Installing {', '.join(_plugin_name(plugin) for plugin in plugins)}...")
     with ctx.timed("installing plugins"):
@@ -917,6 +927,7 @@ def stage_deploy(ctx: Context) -> None:
     _write_config(ctx, folder)
     _fix_rewrite_rules(ctx, folder)
     with ctx.timed("changing the address"):
+        _address_from_file(ctx, runner, folder)
         _finish_address(ctx, runner, folder)
     if not state.get("runtime_applied"):
         # apply-runtime only generates configuration for php-builtin, nginx-fpm

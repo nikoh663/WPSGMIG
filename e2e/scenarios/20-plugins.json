@@ -8,7 +8,8 @@
   "python3",
   "/opt/wpmigrate/wpmigrate.pyz",
   "--reprint-phar=/opt/wpmigrate/reprint.phar",
-  "--db-host=172.30.0.12"
+  "--db-host=172.30.0.12",
+  "--install-plugins=/home/wpuser/plugin-zips/wpm-test-cache.zip,/home/wpuser/plugin-zips/wpm-test-security.zip,/home/wpuser/plugin-zips/wpm-test-ai.zip,wpm-missing-plugin"
  ],
  "env": {
   "HOME": "/home/wpuser",
@@ -63,10 +64,6 @@
   {
    "expect": "Ready to import",
    "send": "y\n"
-  },
-  {
-   "expect": "Which plugins should I install",
-   "send": "/home/wpuser/plugin-zips/wpm-test-cache.zip,/home/wpuser/plugin-zips/wpm-test-security.zip,/home/wpuser/plugin-zips/wpm-test-ai.zip,wpm-missing-plugin\n"
   },
   {
    "expect": "tidy up your original site",

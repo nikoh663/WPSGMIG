@@ -1,0 +1,116 @@
+$ sed -i "s/KEY \`email_lower\` ((lower(\`email\`)))/KEY \`email_lower\` (\`email\`)/" ~/.wpmigrate/sites/src-c.test/database-to-fix.sql   # the fix, made by hand before this run
+
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.4.0                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? You started copying https://src-c.test from this folder earlier. Continue
+    it?
+  › [Y/n] 
+  ✓ Welcome back. Picking up the copy of https://src-c.test where it stopped.
+
+ ◆ Putting everything in place
+
+  ? Database password
+    It is not shown while you type.
+  › 
+
+  Last time, the database could not be imported.
+  
+  What the database server said: You have an error in your SQL syntax; check
+  the manual that corresponds to your MariaDB server version for the right
+  syntax to use near '(lower(`email`))) ) ENGINE=InnoDB DEFAULT
+  CHARSET=utf8mb4 COLLATE=utf8mb4_uni...' at line 5
+  What it means: The database server cannot read a statement in the file. It
+  may use something only another MySQL or MariaDB version understands, or the
+  file was cut off or changed by mistake.
+  Where: line 108 of
+  /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql (table
+  wp_mysql8_fx)
+           105 |   `id` int NOT NULL,
+           106 |   `email` varchar(100) DEFAULT NULL,
+           107 |   PRIMARY KEY (`id`),
+    ▶      108 |   KEY `email_lower` ((lower(`email`)))
+           109 | ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicod
+  How to fix it: Look at the statement around that line and correct it, or
+  remove it if it is not needed.
+  
+  I saved the database as a file you can fix (152.5 KB, with my automatic
+  fixes already in it):
+  /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql
+  Edit it here on the server:
+  $ nano +108 /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql
+  Or download it to your computer (run this there; use the address you connect
+  to by SSH):
+  $ scp wpuser@vm:/home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql .
+  Upload the fixed file anywhere on this server (or fix it in place), then
+  choose to import it. A .sql or .sql.gz file works, also one exported with
+  phpMyAdmin or mysqldump.
+
+  ? What would you like to do?
+    1. Import a fixed copy of the database (I will ask where it is).  (default)
+    2. Try the same import again (for example after a change in your hosting
+       panel).
+    3. Stop here for now. Run me again when the file is fixed; I continue from
+       here.
+  › Type a number [1]: 1
+
+  ? Where is the fixed database file?
+    Press Enter for
+    /home/wpuser/.wpmigrate/sites/src-c.test/database-to-fix.sql
+  › 
+  ✓ Importing the database  0.2 MB · 52 queries · 0s
+  ✓ The files are in place in /home/wpuser/www/dest.test/public_html.
+  ✓ Connected the copy to its database (wp-config.php).
+  ✓ WordPress starts up fine in its new home.
+  ✓ The copy is live at https://dest.test.
+
+ ◆ Finishing up
+
+  ? The copy is finished. Shall I tidy up your original site now? (This
+    disconnects this server from it and removes the helper plugin.)
+  › [Y/n] 
+  ✓ Disconnected this server from your original site.
+  ✓ Removed the helper plugin from your original site.
+  ✓ Cleaned up the temporary download and sign-in files.
+  ✓ Removed the working files.
+
+  ✓ All done! Your site has been copied.  (6s)
+
+  • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
+    address https://dest.test.
+  • Its database is site_new on 172.30.0.12.
+  • It is live now. Open it: https://dest.test
+  • Have a look around: the home page, a few posts and pages, images, the
+    admin login, contact forms, and any shop checkout.
+  • Good to know: the copy is a real, working site. It can send e-mails (to
+    customers too), take payments and run scheduled tasks. Switch off anything
+    that must not happen twice.
+  • No plugins were installed on the copy (none were chosen).
+  • Where the time went: copying the files 9s.
+  • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-c.test.
+
+  To see the copy before you switch DNS, add this line to the hosts file on
+  your computer:
+
+      172.30.0.20 dest.test www.dest.test
+
+[drive] exit code: 0
+--- checks
+*************************** 1. row ***************************
+       Table: wp_mysql8_fx
+Create Table: CREATE TABLE `wp_mysql8_fx` (
+  `id` int(11) NOT NULL,
+  `email` varchar(100) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `email_lower` (`email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci
+home
+https://dest.test
+SRC-C-7731

@@ -1,0 +1,95 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.3.9                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? Which site would you like to copy?
+    Type its address, for example https://example.com
+  › src-c.test
+
+  ? What is your admin username (or e-mail) on that site?
+    The one you use to sign in at wp-admin.
+  › admin
+
+  ? And the password for "admin"?
+    It is not shown while you type.
+  › 
+
+  ? What address should the copy use?
+    This folder looks like it is served at https://dest.test. To keep the old
+    address instead (and point the domain here later), type https://src-c.test
+    Press Enter for https://dest.test
+  › https://dest.test
+
+ ◆ Getting connected
+  ✓ Using PHP 8.3.6 at /usr/bin/php.
+  ✓ Everything needed is in place.
+  ✓ Signed in to your original site.
+  ✓ Added a small helper plugin to your original site (it is removed again at
+    the end).
+  ✓ Your original site and this server are now connected.
+
+ ◆ Copying your site
+  ✓ Found WordPress 7.2 running on PHP 8.2.36.
+  ✓ Your site is about 132.2 MB in total: 131.9 MB of files (4,180 files) and
+    368.0 KB of database (16 tables).
+
+  Where the space goes:
+      113.7 MB  WordPress itself
+       17.0 MB  themes
+        1.2 MB  plugins
+        1.7 KB  other files
+
+  Backup archives made by plugins such as All-in-One WP Migration, UpdraftPlus
+  and Duplicator are never part of the copy, and neither are cache and log
+  files.
+  ✓ Copying files  132 MB · 4,181 files · 6s
+  ✓ The database is copied over (179.1 KB).
+
+ ◆ Setting up its new home
+
+  ? Which folder should the copy go in?
+    You can also type a subfolder name such as blog, or a full path.
+    Press Enter for /home/wpuser/www/dest.test/public_html
+  › 
+
+  Next, the database for the copy. If you do not have one yet, create an empty
+  database and a user for it in your hosting panel first.
+
+  ? Database name
+  › site_new
+
+  ? Database user
+  › site_new
+
+  ? Database password
+    It is not shown while you type.
+  › 
+  ✓ Connected to the database site_new (MySQL 8.0.46).
+
+  ? Ready to import into the database site_new? Any tables that start with wp_
+    will be replaced.
+  › [y/N] y
+
+  ? Which plugins should I install and activate on the copy once it works?
+    Their names from the WordPress plugin directory, separated by commas, for
+    example akismet,wordfence. Type none for none.
+    Press Enter for none
+  › none
+
+ ◆ Putting everything in place
+  ✗ Importing the database
+
+  ✗ Importing the database failed: The target database statement failed:
+    Unknown collation: 'utf8mb4_uca1400_ai_ci'
+  → Check that the database user may create tables, then run the tool again.
+    Details are in /home/wpuser/.wpmigrate/sites/src-c.test/wpmigrate.log.
+    A detailed log is in
+    /home/wpuser/.wpmigrate/sites/src-c.test/wpmigrate.log
+
+[drive] exit code: 13
