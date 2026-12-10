@@ -9,7 +9,8 @@
   "/opt/wpmigrate/wpmigrate.pyz",
   "--reprint-phar=/opt/wpmigrate/reprint.phar",
   "--file-layout=copy",
-  "--db-host=172.30.0.12"
+  "--db-host=172.30.0.12",
+  "--install-plugins=none"
  ],
  "env": {
   "HOME": "/home/wpuser",
@@ -64,10 +65,6 @@
   {
    "expect": "Ready to import",
    "send": "y\n"
-  },
-  {
-   "expect": "Which plugins should I install",
-   "send": "none\n"
   },
   {
    "expect": "tidy up your original site",

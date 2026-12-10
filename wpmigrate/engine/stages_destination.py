@@ -10,6 +10,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from wpmigrate import constants
 from wpmigrate.engine import dbimport
 from wpmigrate.engine import destination as dest
 from wpmigrate.engine import wpconfig
@@ -796,75 +797,16 @@ def _fix_rewrite_rules(ctx: Context, folder: Path) -> None:
         ctx.info(f"Adjusted .htaccess so links work under {path}.")
 
 
-def _settings_file(ctx: Context) -> Path:
-    return ctx.system.home() / ".wpmigrate" / "settings.json"
-
-
-def _saved_plugins(ctx: Context) -> list[str] | None:
-    """The plugin list saved on this server, or None if none was ever saved."""
-    try:
-        settings = json.loads(_settings_file(ctx).read_text(encoding="utf-8"))
-        if not isinstance(settings, dict) or "install_plugins" not in settings:
-            return None
-        saved = settings.get("install_plugins") or []
-        return dest.parse_plugin_list(",".join(str(item) for item in saved))
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def _save_plugins(ctx: Context, plugins: list[str]) -> None:
-    path = _settings_file(ctx)
-    try:
-        settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        if not isinstance(settings, dict):
-            settings = {}
-    except (OSError, ValueError):
-        settings = {}
-    settings["install_plugins"] = plugins
-    try:
-        LocalSystem.make_private_dir(path.parent)
-        LocalSystem.write_private_file(path, json.dumps(settings, indent=2))
-    except OSError as error:
-        ctx.log(f"could not save the plugin choice: {error}")
-
-
 def choose_plugins(ctx: Context) -> None:
-    """Which plugins to install on the copy once it works.
+    """Which plugins to install on the copy once it works. Never asked.
 
-    Not asked: the list saved on this server is used, or the one given with
-    --install-plugins (which also becomes the saved list). Only on the very
-    first run on a server, with nothing saved yet, is the person asked once.
+    The built-in list (constants.DEFAULT_PLUGINS), unless --install-plugins
+    gives another one for this run ("none" for none).
     """
     state = ctx.st
     if state.get("plugins_wanted") is not None:
         return
-    saved = _saved_plugins(ctx)
-    if ctx.options.install_plugins_given:
-        plugins = list(ctx.options.install_plugins)
-        _save_plugins(ctx, plugins)
-    elif saved is not None:
-        plugins = saved
-    else:
-        plugins = None
-        for _ in range(3):
-            answer = ctx.prompter.ask_text(TextQuestion(
-                "install_plugins",
-                "Which plugins should I install and activate on every copy once it works?",
-                default="none",
-                help="Their names from the WordPress plugin directory, separated by commas, for example akismet,wordfence. Type none for none. "
-                     "I only ask this once: next time I install the same ones without asking (change them with --install-plugins).",
-            )).strip()
-            if answer.lower() in ("", "none", "no", "-"):
-                plugins = []
-                break
-            try:
-                plugins = dest.parse_plugin_list(answer)
-                break
-            except ValueError as error:
-                ctx.warn(f"{error}. Please try again.")
-        if plugins is None:
-            plugins = []
-        _save_plugins(ctx, plugins)
+    plugins = list(ctx.options.install_plugins) if ctx.options.install_plugins_given else list(constants.DEFAULT_PLUGINS)
     state.set("plugins_wanted", plugins)
     if plugins:
         ctx.info(f"Once the copy works I will install and activate {', '.join(_plugin_name(plugin) for plugin in plugins)}.")
@@ -896,7 +838,7 @@ def _install_plugins(ctx: Context, folder: Path) -> None:
     state = ctx.st
     plugins = state.get("plugins_wanted")
     if plugins is None:
-        plugins = list(ctx.options.install_plugins)
+        plugins = list(ctx.options.install_plugins) if ctx.options.install_plugins_given else list(constants.DEFAULT_PLUGINS)
     if not plugins or state.get("plugin_results"):
         return
     ctx.info(f"Installing {', '.join(_plugin_name(plugin) for plugin in plugins)}...")

@@ -8,7 +8,9 @@
   "python3",
   "/opt/wpmigrate/wpmigrate.pyz",
   "--reprint-phar=/opt/wpmigrate/reprint.phar",
-  "--db-host=172.30.0.12"
+  "--db-host=172.30.0.12",
+  "--other-files=backup",
+  "--install-plugins=none"
  ],
  "env": {
   "HOME": "/home/wpuser",
@@ -41,16 +43,40 @@
    "send": "\n"
   },
   {
-   "expect": "Where is your original site",
-   "send": "\n"
+   "expect": "IP address of the server your original site is on",
+   "send": "172.30.0.20\n"
   },
   {
-   "expect": "IP address of the server your original site is on",
+   "expect": "Let.s try that again",
    "send": "172.30.0.31\n"
   },
   {
-   "expect": "Your original site and this server are now connected",
-   "kill": "INT"
+   "expect": "copied too",
+   "send": "\n"
+  },
+  {
+   "expect": "Which folder should the copy go in",
+   "send": "\n"
+  },
+  {
+   "expect": "Database name",
+   "send": "site_new\n"
+  },
+  {
+   "expect": "Database user",
+   "send": "site_new\n"
+  },
+  {
+   "expect": "Database password",
+   "send": "New-Db-Pass-1\n"
+  },
+  {
+   "expect": "Ready to import",
+   "send": "y\n"
+  },
+  {
+   "expect": "tidy up your original site",
+   "send": "\n"
   }
  ],
  "timeout": 1200

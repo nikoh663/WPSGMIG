@@ -9,7 +9,8 @@
   "/opt/wpmigrate/wpmigrate-1.3.9.pyz",
   "--reprint-phar=/opt/wpmigrate/reprint.phar",
   "--db-host=172.30.0.15",
-  "--server-ip=172.30.0.20"
+  "--server-ip=172.30.0.20",
+  "--install-plugins=none"
  ],
  "env": {
   "HOME": "/home/wpuser",
@@ -60,10 +61,6 @@
   {
    "expect": "Ready to import",
    "send": "y\n"
-  },
-  {
-   "expect": "Which plugins should I install",
-   "send": "none\n"
   }
  ],
  "timeout": 1200

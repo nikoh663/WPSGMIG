@@ -57,4 +57,4 @@
 
 [drive] on screen at this moment: Your original site and this server are now connected
 
-[drive] sending SIGINT to the tool (stopped here on purpose: the rest is the same as scenario 25)
+[drive] sending SIGINT to the tool (stopped here on purpose: the rest is the same as scenario 30)

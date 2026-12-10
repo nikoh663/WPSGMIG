@@ -1,6 +1,6 @@
 
   ╭─────────────────────────────────────────────────╮
-  │  wpmigrate 1.6.0                                │
+  │  wpmigrate 1.6.3                                │
   │  Let's move your WordPress site to this server  │
   ╰─────────────────────────────────────────────────╯
   Just answer a few questions and I'll do the rest. You can stop any time with
@@ -84,8 +84,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,186 files · 6s
-  ✓ The database is copied over (178.0 KB).
+  ✓ Copying files  189 MB · 4,186 files · 7s
+  ✓ The database is copied over (179.2 KB).
 
  ◆ Setting up its new home
 
@@ -112,14 +112,6 @@
     will be replaced.
   › [y/N] y
 
-  ? Which plugins should I install and activate on every copy once it works?
-    Their names from the WordPress plugin directory, separated by commas, for
-    example akismet,wordfence. Type none for none. I only ask this once: next
-    time I install the same ones without asking (change them with
-    --install-plugins).
-    Press Enter for none
-  › none
-
  ◆ Putting everything in place
   ✓ The database file fits this server as it is.
   ✓ Importing the database  0.2 MB · 44 queries · 0s
@@ -142,7 +134,7 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (21s)
+  ✓ All done! Your site has been copied.  (22s)
 
   • Your copy lives in /home/wpuser/www/src-a.test/public_html and uses the
     address https://src-a.test.
