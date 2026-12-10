@@ -10,6 +10,7 @@ from typing import Any, Callable, Sequence
 
 from wpmigrate import constants
 from wpmigrate.engine.events import Event, Status
+from wpmigrate.engine.pinning import PinProxy
 from wpmigrate.engine.system import System
 
 # Fixed launcher run with `php -r`. It reads extra arguments (secrets such as
@@ -23,6 +24,10 @@ LAUNCHER = (
     " $argc = count($argv); $_SERVER['argv'] = $argv; $_SERVER['argc'] = $argc;"
     " require $phar;"
 )
+
+
+# Commands that never contact the original site (no proxy needed).
+LOCAL_COMMANDS = ("keygen", "recover", "post-process")
 
 
 @dataclass
@@ -127,6 +132,7 @@ class ReprintRunner:
         insecure: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         bytes_total_check: Callable[[int], None] | None = None,
+        pins: dict[str, str] | None = None,
     ) -> None:
         self.system = system
         self.php = php
@@ -140,6 +146,8 @@ class ReprintRunner:
         self.sleep = sleep
         self.bytes_total_check = bytes_total_check
         self.connection_token: str | None = None
+        # Original site's names to dial at a fixed IP, through a local proxy.
+        self.pins = dict(pins or {})
 
     def base_args(self, command: str, *, remote: bool = True, fs_root: bool = True) -> list[str]:
         args = [command]
@@ -232,7 +240,11 @@ class ReprintRunner:
                 self.log("reprint stderr: " + line[:500])
 
         stdin_text = json.dumps(list(secret_args)) if secret_args else "[]"
-        exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text)
+        if self.pins and args and args[0] not in LOCAL_COMMANDS:
+            with PinProxy(self.pins, log=self.log) as proxy:
+                exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text, env=proxy.child_env())
+        else:
+            exit_code = self.system.stream(argv, on_stdout_line=on_stdout, on_stderr_line=on_stderr, stdin_text=stdin_text)
         if report is None:
             self.log(f"Reprint exited {exit_code} without a final report")
         else:

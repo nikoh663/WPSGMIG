@@ -105,7 +105,14 @@ def stage_summary(ctx: Context) -> None:
         f"Your copy lives in {folder} and uses the address {new_url}.",
         f"Its database is {state.get('dest_db', {}).get('name')} on {state.get('dest_db', {}).get('host')}.",
     ]
-    if new_url.rstrip("/") == (state.get("source_home_url") or state.get("source_url")).rstrip("/"):
+    same_address = new_url.rstrip("/") == (state.get("source_home_url") or state.get("source_url")).rstrip("/")
+    if same_address and state.get("source_ip"):
+        lines.append(
+            f"This server already sends {site_domain(new_url)} to itself, so the copy is what you see from here. "
+            f"Visitors may still reach the old server at {state.get('source_ip')} until the domain's public DNS points to this hosting account everywhere. "
+            "To preview the copy from your computer, use the hosts-file line below (and remove the old one that points to the old server)."
+        )
+    elif same_address:
         lines.append("The domain still points to the old server. To make visitors see the copy, switch the domain's DNS (or its nameservers) to this hosting account. Until then you can preview it with the hosts-file line below.")
     elif state.get("new_site_answers"):
         lines.append(f"It is live now. Open it: {new_url}")

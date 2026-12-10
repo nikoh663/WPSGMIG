@@ -119,3 +119,22 @@ The full Docker environment was not rebuilt for this change: starting fresh
 only touches the tool's private folder before any site is contacted, and every
 later stage is the same code a first run uses.
 
+
+## 1.6.0: the original site's domain already points to this server
+
+Checked with unit tests (`tests/test_pinning.py`: a real TLS server with a
+certificate for one name only, reached at 127.0.0.1 through the Python client,
+through the local proxy with `curl`, and with PHP curl and `ALL_PROXY` the way
+the transfer engine does it; the proxy refuses other names and callers without
+its password) and in the Docker environment with the transfer engine built from
+the v0.11.8 tag:
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 25 | `src-a.test` resolves to the destination web server (as on the real server), the tool runs in `~/www/src-a.test/public_html` and keeps the address | `25-domain-points-here.txt` | Pass. Before logging in the tool explains that src-a.test leads back to this server and asks for the old server's IP. Typing the destination's own IP is refused ("I don't see a WordPress site there"); the source's IP is accepted. Login, helper plugin, download and tidying up all reach the source; the copy has the source's posts. Public DNS was blocked on the test machine, so no suggestion was shown. |
+| 26 | Same, unattended, `WPMIGRATE_SOURCE_IP` given | `26-domain-points-here-unattended.txt` | Pass, no questions. The summary says this server already sends the domain to itself. |
+| 27 | Same, unattended, no IP given | `27-domain-points-here-unattended-no-ip.txt` | Stops before logging in and names `--source-ip` / `WPMIGRATE_SOURCE_IP`. |
+| 1 | A normal copy (address resolves to the source) | not kept | Pass, no new question; the log shows the check found the address elsewhere. |
+
+Not tested: the public-DNS suggestion against the real resolvers (blocked on
+the test machine; unit tests cover the choice), and IPv6-only old servers.

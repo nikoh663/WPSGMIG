@@ -12,6 +12,7 @@ from wpmigrate.engine.prompts import NoAnswerAvailable
 from wpmigrate.engine.stages_destination import stage_deploy, stage_destination
 from wpmigrate.engine.stages_finish import stage_cleanup_source, stage_summary
 from wpmigrate.engine.stages_source import manual_fallback, stage_authorize, stage_collect, stage_login, stage_plugin, stage_requirements
+from wpmigrate.engine.stages_reach import check_source_address
 from wpmigrate.engine.stages_transfer import stage_download
 from wpmigrate.engine.state import RunLock
 
@@ -72,6 +73,7 @@ class Engine:
             self._run_stage("collect", STAGES[0][1], stage_collect)
             if self.tool_location:
                 ctx.st.set("tool_location", self.tool_location)
+            check_source_address(ctx)
             reauthorized = False
             index = 1
             while index < len(STAGES):

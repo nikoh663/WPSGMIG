@@ -1,0 +1,200 @@
+"""Making sure "your original site" really is the original site.
+
+When the domain already points to this server (DNS switched early, or the
+new host's own DNS answers for it), the original site's address leads back
+here and the tool would talk to itself. This check finds that out before
+logging in, and asks for the old server's IP so that every request for the
+original site goes there, with the domain name kept for HTTPS.
+"""
+
+from __future__ import annotations
+
+import os
+import urllib.parse
+from pathlib import Path
+
+from wpmigrate.engine import destination as dest
+from wpmigrate.engine import pinning
+from wpmigrate.engine.context import Context
+from wpmigrate.engine.errors import MigrationError
+from wpmigrate.engine.prompts import Choice, ChoiceQuestion, NoAnswerAvailable, TextQuestion
+
+MAX_IP_ATTEMPTS = 3
+
+
+def _this_server(ctx: Context) -> list[str]:
+    mine = pinning.local_addresses(ctx.system)
+    try:
+        for ip in dest.server_ip_candidates(ctx.system):
+            if ip not in mine:
+                mine.append(ip)
+    except OSError:
+        pass
+    if ctx.options.server_ip and ctx.options.server_ip not in mine:
+        mine.append(ctx.options.server_ip)
+    return mine
+
+
+def _same_path(a: str, b: str) -> bool:
+    return (urllib.parse.urlsplit(a).path or "").rstrip("/") == (urllib.parse.urlsplit(b).path or "").rstrip("/")
+
+
+def _with_host(url: str, host: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def original_files_here(start_dir: Path, source_url: str) -> Path | None:
+    """The original site's own folder on this server, if it is here too (same-host copies)."""
+    base = dest.sites_base_folder(start_dir)
+    if base is None:
+        return None
+    path = (urllib.parse.urlsplit(source_url).path or "").strip("/")
+    for name in pinning.name_variants(pinning.host_of(source_url)):
+        for root in dest.WEB_ROOT_NAMES:
+            folder = base / name / root / path if path else base / name / root
+            has_config = (folder / "wp-config.php").exists() or (not path and (folder.parent / "wp-config.php").exists())
+            if has_config and os.path.normpath(folder) != os.path.normpath(start_dir):
+                return folder
+    return None
+
+
+def where_address_leads(ctx: Context, source_url: str) -> str:
+    """``"elsewhere"``, ``"here"`` (to this server) or ``"this-folder"`` (to the copy's own folder)."""
+    host = pinning.host_of(source_url)
+    resolved = pinning.resolve_all(host)
+    ctx.log(f"reach check: {host} resolves to {resolved or 'nothing'} here")
+    if not resolved:
+        return "elsewhere"  # the login step explains an address that does not resolve
+    start_dir = Path(ctx.options.start_dir)
+    folder_url = dest.address_for_folder(start_dir)
+    if folder_url and pinning.host_of(folder_url) in pinning.name_variants(host) and start_dir.is_dir():
+        probe_url = _with_host(folder_url, host)
+        if pinning.folder_serves_address(start_dir, probe_url):
+            ctx.log(f"reach check: {probe_url} is served from {start_dir}")
+            # A WordPress site already in this folder could be the original itself
+            # (copying within one server), so that case gets a question instead.
+            if _same_path(probe_url, source_url) and not (start_dir / "wp-config.php").exists():
+                return "this-folder"
+            return "here"
+    mine = _this_server(ctx)
+    ctx.log(f"reach check: this server's addresses {mine}")
+    if any(pinning.is_this_machine(ip, mine) for ip in resolved):
+        return "here"
+    return "elsewhere"
+
+
+def suggest_old_ip(ctx: Context, source_url: str, mine: list[str]) -> str | None:
+    """An address public DNS gives for the domain that is not this server and serves the site."""
+    host = pinning.host_of(source_url)
+    candidates = [ip for ip in pinning.public_dns(host, log=ctx.log) if not pinning.is_this_machine(ip, mine)]
+    ctx.log(f"reach check: public DNS suggests {candidates or 'nothing new'}")
+    for ip in candidates[:4]:
+        result = pinning.probe(source_url, ip)
+        ctx.log(f"reach check: {ip} -> ok={result.ok} wordpress={result.wordpress} status={result.status} {result.error}")
+        if result.ok and result.wordpress:
+            return ip
+    return None
+
+
+def _check_ip(ctx: Context, source_url: str, ip: str, mine: list[str]) -> str | None:
+    """None when the original site answers at ``ip``, otherwise what went wrong, in plain words."""
+    if pinning.is_this_machine(ip, mine):
+        return f"{ip} is this server's own address, so it would lead back here again."
+    result = pinning.probe(source_url, ip)
+    ctx.log(f"reach check: {ip} -> ok={result.ok} wordpress={result.wordpress} status={result.status} {result.error}")
+    host = pinning.host_of(source_url)
+    if not result.ok:
+        if result.error.startswith("certificate"):
+            return f"The server at {ip} answered, but not with a valid HTTPS certificate for {host} ({result.error.split(': ', 1)[-1]})."
+        return f"I could not reach {host} at {ip} ({result.error})."
+    if not result.wordpress:
+        return f"The server at {ip} answered for {host} (HTTP {result.status}), but I don't see a WordPress site there."
+    return None
+
+
+def _ask_for_ip(ctx: Context, source_url: str, mine: list[str]) -> str:
+    host = pinning.host_of(source_url)
+    ctx.info("Looking for your old server's address...")
+    suggestion = suggest_old_ip(ctx, source_url, mine)
+    help_text = (
+        "If you use a hosts file on your computer to see the old site, it's the IP written there. "
+        "Your old host also shows it in its control panel."
+    )
+    if suggestion:
+        help_text = f"Public DNS says {suggestion}, and your WordPress site answers there, so pressing Enter should be right. " + help_text
+    for attempt in range(1, MAX_IP_ATTEMPTS + 1):
+        try:
+            answer = ctx.prompter.ask_text(
+                TextQuestion("source_ip", "What is the IP address of the server your original site is on?", default=suggestion, help=help_text)
+            )
+        except NoAnswerAvailable:
+            raise MigrationError(
+                f"{host} leads back to this server, and I don't know the IP address of the old server yet.",
+                "Run me again in an open terminal and I'll ask for it, or give it with --source-ip=IP (or WPMIGRATE_SOURCE_IP).",
+                code="SOURCE_POINTS_HERE",
+            ) from None
+        ip = pinning.clean_ip(answer)
+        problem = f"\"{answer.strip()}\" is not an IP address (it looks like 203.0.113.10)." if ip is None else _check_ip(ctx, source_url, ip, mine)
+        if problem is None:
+            return ip  # type: ignore[return-value]
+        if attempt < MAX_IP_ATTEMPTS:
+            ctx.warn(problem + " Let's try that again.")
+        else:
+            raise MigrationError(problem, "Check the old server's IP address, then run me again (you can also give it with --source-ip=IP).", code="SOURCE_IP_WRONG")
+    raise AssertionError("unreachable")
+
+
+def check_source_address(ctx: Context) -> None:
+    """Make sure requests for the original site reach the old server, not this one."""
+    state = ctx.st
+    source_url = state.get("source_url") or ""
+    host = pinning.host_of(source_url)
+    if not host or pinning.is_ip(host) or state.stage_done("cleanup_source"):
+        return
+    given = ctx.options.source_ip
+    if given:
+        if given != state.get("source_ip"):
+            problem = _check_ip(ctx, source_url, given, _this_server(ctx))
+            if problem:
+                raise MigrationError(problem, "Check the address given with --source-ip (or WPMIGRATE_SOURCE_IP) and run me again.", code="SOURCE_IP_WRONG")
+            state.set("source_ip", given)
+        ctx.info(f"I'll reach your original site at {given}, as you asked.")
+        return
+    if state.get("source_ip"):
+        ctx.info(f"Reaching your original site at {state.get('source_ip')}, the old server's address you gave me.")
+        return
+    leads = where_address_leads(ctx, source_url)
+    if leads == "elsewhere":
+        return
+    if leads == "here":
+        here = original_files_here(Path(ctx.options.start_dir), source_url)
+        if here:
+            ctx.log(f"reach check: the original site's files are on this server too ({here}); talking to it as usual")
+            return
+        reached = pinning.probe(source_url, None)
+        ctx.log(f"reach check: as resolved here -> ok={reached.ok} wordpress={reached.wordpress} status={reached.status} {reached.error}")
+        if reached.ok and reached.wordpress:
+            choice = ctx.prompter.ask_choice(
+                ChoiceQuestion(
+                    "source_on_this_server",
+                    f"{host} points to this server. Is your original site on this server too?",
+                    [
+                        Choice("here", "Yes, it's on this server. Carry on."),
+                        Choice("elsewhere", "No, it's still on the old server. I'll give you its IP address."),
+                    ],
+                    default="here",
+                )
+            )
+            if choice == "here":
+                return
+    mine = _this_server(ctx)
+    ctx.note(
+        f"Before I log in: {host} leads back to this server right now, not to your original site. "
+        "That usually means the domain already points here, or this server's own DNS thinks it does. "
+        "No problem at all: I just need the old server's IP address, and I'll talk to it directly, still using the name "
+        f"{host} so HTTPS works as usual. Nothing on your domain's DNS needs to change."
+    )
+    ip = _ask_for_ip(ctx, source_url, mine)
+    state.set("source_ip", ip)
+    ctx.info(f"Got it. I'll reach your original site at {ip}.")

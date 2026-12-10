@@ -1,0 +1,8 @@
+  ✗ src-a.test leads back to this server, and I don't know the IP address of
+    the old server yet.
+  → Run me again in an open terminal and I'll ask for it, or give it with
+    --source-ip=IP (or WPMIGRATE_SOURCE_IP).
+    A detailed log is in
+    /home/wpuser/.wpmigrate/sites/src-a.test/wpmigrate.log
+    Run me again to pick up where I stopped, or with --fresh to start again
+    from the very beginning.

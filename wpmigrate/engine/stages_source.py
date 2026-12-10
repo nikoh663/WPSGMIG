@@ -15,6 +15,7 @@ from wpmigrate.engine.errors import AuthorizationNeeded, Cancelled, LoginFailed,
 from wpmigrate.engine.events import Status
 from wpmigrate.engine.http import HttpClient
 from wpmigrate.engine.prompts import Choice, ChoiceQuestion, ConfirmQuestion, NoAnswerAvailable, SecretQuestion, TextQuestion
+from wpmigrate.engine.pinning import pins_for
 from wpmigrate.engine.reprint import ReprintRunner
 from wpmigrate.engine import destination as dest_module
 from wpmigrate.engine.destination import address_for_folder
@@ -37,7 +38,13 @@ def http_client(ctx: Context) -> HttpClient:
         allow_http=ctx.options.allow_http,
         log=ctx.log,
         sleep=ctx.options.sleep,
+        pins=source_pins(ctx),
     )
+
+
+def source_pins(ctx: Context) -> dict[str, str]:
+    """The original site's names and the old server's IP, when its domain points elsewhere."""
+    return pins_for(ctx.st.get("source_url", ""), ctx.st.get("source_ip"))
 
 
 def source_site(ctx: Context) -> SourceSite:
@@ -56,6 +63,7 @@ def reprint_runner(ctx: Context) -> ReprintRunner:
         log=ctx.log,
         insecure=ctx.options.allow_http and ctx.st.get("source_url", "").startswith("http:"),
         sleep=ctx.options.sleep,
+        pins=source_pins(ctx),
     )
     token_file = ctx.p.connection_token_file
     if token_file.exists():
