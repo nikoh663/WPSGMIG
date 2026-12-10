@@ -16,6 +16,7 @@ from wpmigrate.engine.events import Status
 from wpmigrate.engine.http import HttpClient
 from wpmigrate.engine.prompts import Choice, ChoiceQuestion, ConfirmQuestion, NoAnswerAvailable, SecretQuestion, TextQuestion
 from wpmigrate.engine.reprint import ReprintRunner
+from wpmigrate.engine import destination as dest_module
 from wpmigrate.engine.destination import address_for_folder
 from wpmigrate.engine.source import SourceSite, WrongPassword, normalize_site_url, reprint_api_url
 from wpmigrate.engine.state import RunLock, SitePaths, StateStore, site_slug
@@ -136,11 +137,53 @@ def earlier_changes(old: StateStore) -> list[str]:
             lines.append("Other files in the site's folder were removed.")
     tables = done.get("tables_replaced")
     if tables:
-        lines.append(f"The database {tables.get('database')} was filled with the copy.")
-    folder = old.get("dest_folder")
-    if folder and old.stage_done("destination"):
-        lines.append(f"Some of the copy may already be in {folder}.")
+        lines.append(f"The database {tables.get('database')} was filled with the copy. The new import will replace those tables.")
     return lines
+
+
+def unfinished_copy(ctx: Context, old: StateStore) -> tuple[Path, list[str]] | None:
+    """The folder and the WordPress files an earlier attempt put there, if they are surely its own.
+
+    Only when the folder had no site before, or the site that was there had
+    been moved away or removed completely, can the WordPress files in it now
+    have come from the copy. Other files (host files, anything else) are never included.
+    """
+    folder = old.get("dest_folder")
+    if not folder or not old.stage_done("destination"):
+        return None
+    action = old.get("existing_action")
+    own = action == "none" or (action == "keep" and old.destructive_done("old_site_moved")) or (
+        action == "remove" and old.destructive_done("existing_site_removed")
+    )
+    if not own:
+        return None
+    exclude = [ctx.p.root] + ([Path(old.get("tool_location"))] if old.get("tool_location") else [])
+    wordpress, _ = dest_module.split_entries(Path(folder), exclude=exclude)
+    return (Path(folder), wordpress) if wordpress else None
+
+
+def offer_to_clear_copy(ctx: Context, found: tuple[Path, list[str]]) -> None:
+    """Ask whether to remove the unfinished copy an earlier attempt left in the site's folder."""
+    folder, entries = found
+    shown = ", ".join(entries[:5]) + (" ..." if len(entries) > 5 else "")
+    choice = ctx.prompter.ask_choice(
+        ChoiceQuestion(
+            "clear_earlier_copy",
+            f"The earlier attempt left an unfinished copy in {folder} ({shown}). Shall I remove it now, so we start with a clean folder?",
+            [
+                Choice("remove", "Yes, remove the unfinished copy. (Other files in the folder stay.)"),
+                Choice("leave", "No, leave it for now. I will ask about it again when we set up the folder."),
+            ],
+            default="leave",
+        )
+    )
+    if choice != "remove":
+        return
+    for name in entries:
+        if (folder / name).exists() or (folder / name).is_symlink():
+            LocalSystem.remove(folder / name)
+    ctx.log(f"removed the earlier attempt's unfinished copy from {folder}: {entries}")
+    ctx.info(f"Removed the unfinished copy from {folder}.")
 
 
 def start_over(ctx: Context, *, fresh: bool = False) -> StateStore:
@@ -259,14 +302,16 @@ def stage_collect(ctx: Context) -> None:
             fresh = choice == "fresh"
         if fresh:
             changes = earlier_changes(state)
+            copy_left = unfinished_copy(ctx, state)
             state = start_over(ctx, fresh=True)
             ctx.info(f"Starting fresh. I have forgotten the earlier attempt to copy {source_url}: its answers, progress and download.")
             if changes:
                 ctx.note(
                     "The earlier attempt had already changed a few things on this server. I leave them as they are:\n"
                     + "\n".join(f"• {line}" for line in changes)
-                    + "\nIf part of the earlier copy is still in the site's folder, I will ask you what to do with it when we get there."
                 )
+            if copy_left:
+                offer_to_clear_copy(ctx, copy_left)
     if state.stage_done("collect") and state.get("source_url") == source_url:
         ctx.info(f"Welcome back. Picking up the copy of {source_url} where it stopped.")
         if ctx.options.admin_user and ctx.options.admin_user != state.get("admin_user"):

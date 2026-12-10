@@ -258,6 +258,42 @@ class FreshStartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(list(paths.root.glob("state-damaged-*.json"))), 1)
 
+    def _leave_half_copy(self, paths, existing_action, **destructive):
+        site = self.home / "site"
+        (site / "wp-admin").mkdir(parents=True, exist_ok=True)
+        (site / "wp-config.php").write_text("<?php")
+        (site / "google1234.html").write_text("verify")
+        data = json.loads(paths.state_file.read_text())
+        data["data"]["existing_action"] = existing_action
+        data["destructive"].update(destructive)
+        paths.state_file.write_text(json.dumps(data))
+        return site
+
+    def test_fresh_offers_to_remove_the_unfinished_copy(self):
+        paths = self._fail_once()
+        site = self._leave_half_copy(paths, "none")
+        ctx, code = self._run_again({"continue_or_fresh": "fresh", "clear_earlier_copy": "remove"})
+        self.assertEqual(code, 0)
+        self.assertIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertFalse((site / "wp-admin").exists())
+        self.assertFalse((site / "wp-config.php").exists())
+        self.assertTrue((site / "google1234.html").exists())
+
+    def test_unfinished_copy_left_when_not_wanted(self):
+        paths = self._fail_once()
+        site = self._leave_half_copy(paths, "keep", old_site_moved={"done": True, "source": "a", "target": "b"})
+        ctx, code = self._run_again({"continue_or_fresh": "fresh"})
+        self.assertIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertTrue((site / "wp-admin").exists())
+
+    def test_never_offers_to_remove_a_site_that_was_there_before(self):
+        paths = self._fail_once()
+        # The old site was to be kept, but it had not been moved yet: what is there is still the old site.
+        site = self._leave_half_copy(paths, "keep")
+        ctx, code = self._run_again({"continue_or_fresh": "fresh"})
+        self.assertNotIn("clear_earlier_copy", ctx.prompter.asked)
+        self.assertTrue((site / "wp-admin").exists())
+
     def test_nothing_to_forget_on_first_run(self):
         ctx, code = self._run_again({}, fresh=True)
         self.assertEqual(code, 0)

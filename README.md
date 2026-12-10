@@ -150,12 +150,16 @@ login cookies and the downloaded tools. The old `state.json` is kept as
 `state-abandoned-<date>.json` for reference, and the log and any backups of
 moved files stay where they are.
 
-It does not undo anything the earlier attempt did on this server. If it had
-already moved an old site to `old.<domain>`, moved other files to a backup,
-or filled the database, the tool lists that and leaves it as it is. If part
-of the earlier copy is still in the site's folder, the new run finds it there
-and asks what to do with it, the same as with any other site in the folder
-(removing it needs the domain typed in).
+If the earlier attempt left an unfinished copy in the site's folder, the
+tool offers right away to remove it so you start with a clean folder. It only
+offers this when those WordPress files can only have come from the copy (the
+folder was empty of WordPress before, or the site that was there had been
+moved or removed); other files in the folder always stay. Say no, and it asks
+about the folder again later, as with any site already there.
+
+Nothing else the earlier attempt did is undone. If it had moved an old site
+to `old.<domain>`, moved other files to a backup, or filled the database, the
+tool lists that and leaves it (the new import replaces the database tables).
 
 On your original site, the helper plugin and the earlier attempt's access are
 still removed at the end, even though the rest was forgotten.

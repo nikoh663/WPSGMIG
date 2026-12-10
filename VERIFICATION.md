@@ -104,6 +104,11 @@ running the built `wpmigrate.pyz` in a pseudo-terminal with `e2e/drive.py`:
   and the log are untouched.
 - With an earlier attempt that had moved an old site and filled the database,
   the tool lists both and says it leaves them as they are.
+- When the earlier attempt left an unfinished copy in a folder that held no
+  site before, the tool offers to remove it right after "start again"; picking
+  yes removed `wp-admin`, `wp-content`, `index.php` and `wp-config.php` and
+  left `.well-known` in place. When the old site there had not been moved
+  away yet, it does not offer this.
 - The helper plugin installed by the earlier attempt, and its Migration Token
   ID, are carried over so the end of the new run still removes them.
 - A damaged `state.json` with `--fresh` is set aside as
