@@ -65,7 +65,7 @@
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
   ✓ Copying files  189 MB · 4,187 files · 6s
-  ✓ The database is copied over (181.7 KB).
+  ✓ The database is copied over (184.0 KB).
 
  ◆ Setting up its new home
 
@@ -103,7 +103,11 @@
     that cache.
   ✓ WordPress starts up fine in its new home.
   ✓ The copy is live at https://dest.test.
-  ✓ Your copy opens without errors: home page ✓, login page ✓.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
 
  ◆ Finishing up
 
@@ -124,9 +128,9 @@
   • I opened it on this server: the home page and the login page work.
   • Good to know: I set aside wp-content/object-cache.php, because its plugin
     is not on the copy. It is kept in
-    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-114406/object-cache.php;
+    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-120336/object-cache.php;
     to put it back, run: mv
-    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-114406/object-cache.php
+    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-120336/object-cache.php
     /home/wpuser/www/dest.test/public_html/wp-content/object-cache.php
   • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
     your original site.

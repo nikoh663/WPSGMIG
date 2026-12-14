@@ -18,7 +18,11 @@
   ✓ Welcome back. Picking up the copy of https://src-a.test where it stopped.
 
  ◆ Putting everything in place
-  ✓ Your copy opens without errors: home page ✓, login page ✓.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
 
  ◆ Finishing up
   ✓ Cleaned up the temporary download and sign-in files.

@@ -231,3 +231,16 @@ WP-CLI here does, as on many shared hosts.
 | 40a | A must-use plugin that stops every web page on the copy (no drop-in involved) | `40a-copy-not-working.txt` | Pass. "Your copy does not work yet": home page and login page, critical error (HTTP 500), and "PHP says: Fatal error: Uncaught Error: Call to undefined function wpm_function_from_a_missing_library() in .../wpm-web-only-fatal.php:4" (asked with the token, wp-config.php restored byte for byte). The summary headline is red, exit code 17. |
 | 40b | The plugin removed from the copy, tool run again | `40b-check-again-after-fix.txt` | Pass. "Continue where we left off" goes straight to the check: home page ✓, login page ✓, "It is live now", exit 0. |
 | 1, 6, 9, 20 | Clean copy, keep old site, subfolder, plugins (regression) | `01-clean.txt`, `06-keep.txt`, `09-subfolder.txt`, `20-plugins.txt` | Pass on 1.7.0, each with "Your copy opens without errors: home page ✓, login page ✓". The check took 0.1 s or less. In 01 (no `--server-ip`), the copy is found at the address the domain leads to, proven by the random file. |
+
+### Comparing with the original, and clearing caches first (also 1.7.0)
+
+Niko asked for a check on how the site looks next to the original (a page can
+answer 200 and still be blank), with a small tolerance, after clearing the
+caches of caching plugins and page builders. Unit tests: `CompareTests`,
+`CacheScriptTests` and the comparison cases in `SiteCheckTests`.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 41 | Every page of the copy answers 200 with only an empty frame (`leftover-cache.sh blank`) | `41-blank-looking-copy.txt` | Pass. "The home page, /reviews/, /hello-from-source-a/ and /hello-world/: it looks blank or nearly empty next to the original (HTTP 200)" (103 bytes against about 21,000, no text against 44 to 181 characters), with the page-builder hint. Exit 17. |
+| 42 | A stand-in page builder keeps generated CSS with the old address in `wp-content/et-cache` (`leftover-cache.sh builder`) | `42-page-builder-cache-cleared.txt` | Pass. "Cleared the copy's caches (Divi)": the builder's clearing call ran on the copy and its CSS files were removed. 4 pages compared, the same as the original. |
+| 1, 6, 9, 20, 38, 39, 40 | Run again with the comparison | the same transcripts | Pass. "It looks the same as your original site (4 page(s) compared)" in each; 40a still exit 17 with "PHP says", 40b exit 0. Clearing caches takes about 1 s, the comparison under 1 s. |

@@ -65,7 +65,7 @@
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
   ✓ Copying files  189 MB · 4,188 files · 6s
-  ✓ The database is copied over (182.1 KB).
+  ✓ The database is copied over (184.4 KB).
 
  ◆ Setting up its new home
 
@@ -98,12 +98,16 @@
   ✓ The files are in place in /home/wpuser/www/dest.test/public_html.
   ✓ Connected the copy to its database (wp-config.php).
   ✓ WordPress starts up fine in its new home.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
   ! Your copy showed an error (WordPress stopped with a critical error, a PHP
     fatal error, HTTP 500) because of the leftover wp-content/object-cache.php
     (Redis Object Cache). I set that file aside and the site works now. Its
     plugin (Redis Object Cache) is still installed: check its cache settings,
     or it may put the file back.
-  ✓ Your copy opens without errors: home page ✓, login page ✓.
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
 
  ◆ Finishing up
 
@@ -115,7 +119,7 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (23s)
+  ✓ All done! Your site has been copied.  (24s)
 
   • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
     address https://dest.test.
@@ -124,9 +128,9 @@
   • I opened it on this server: the home page and the login page work.
   • Good to know: I set aside wp-content/object-cache.php, because the site
     showed an error with it and works without it. It is kept in
-    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-114434/object-cache.php;
+    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-120407/object-cache.php;
     to put it back, run: mv
-    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-114434/object-cache.php
+    /home/wpuser/.wpmigrate/sites/src-a.test/set-aside/20261214-120407/object-cache.php
     /home/wpuser/www/dest.test/public_html/wp-content/object-cache.php
   • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
     your original site.

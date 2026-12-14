@@ -24,11 +24,110 @@ import secrets
 import time
 from pathlib import Path
 
+import json
+
+from wpmigrate.engine import caches, health, pinning
 from wpmigrate.engine import destination as dest
-from wpmigrate.engine import health, pinning
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import DestinationFailed
 from wpmigrate.engine.system import LocalSystem
+
+
+def _cli(ctx: Context):
+    from wpmigrate.engine.stages_destination import wp_cli
+
+    try:
+        return wp_cli(ctx)
+    except DestinationFailed as error:
+        ctx.log(f"site check: no WP-CLI: {error}")
+        return None
+
+
+def clear_caches(ctx: Context, folder: Path) -> None:
+    """Clear the copy's caches (caching plugins, page builders' generated CSS, the object cache)."""
+    cli = _cli(ctx)
+    if cli is None:
+        return
+    script_file = ctx.p.root / "clear-caches.php"
+    LocalSystem.write_private_file(script_file, caches.script())
+    try:
+        result = cli.run(folder, ["eval-file", str(script_file)], skip_plugins=False, timeout=600)
+    finally:
+        script_file.unlink(missing_ok=True)
+    cleared, failed = caches.parse(result.stdout)
+    ctx.log(f"clearing caches: exit {result.returncode}; cleared {cleared}; failed {failed}; {(result.stderr or '').strip()[-400:]}")
+    ctx.st.set("caches_cleared", cleared)
+    if result.returncode != 0 and not cleared:
+        ctx.log("clearing caches did not run (WordPress did not load with its plugins from the command line)")
+        return
+    if cleared:
+        ctx.info(f"Cleared the copy's caches ({', '.join(cleared)}), so I see it as a first visitor will.")
+    else:
+        ctx.info("Cleared the copy's caches, so I see it as a first visitor will.")
+    if failed:
+        ctx.log(f"cache clearing problems: {failed}")
+
+
+# How many posts and pages besides the home page are compared with the original.
+SAMPLE_PAGES = 3
+
+
+def sample_paths(ctx: Context, folder: Path, url: str) -> list[str]:
+    """Paths of a few recently changed posts and pages (the same paths exist on the original)."""
+    cli = _cli(ctx)
+    if cli is None:
+        return []
+    result = cli.run(folder, ["post", "list", "--post_type=page,post", "--post_status=publish", "--orderby=modified", "--order=DESC",
+                              f"--posts_per_page={SAMPLE_PAGES * 2}", "--fields=url", "--format=json"], skip_plugins=True)
+    try:
+        urls = [str(item["url"]) for item in json.loads(result.stdout)]
+    except (ValueError, TypeError, KeyError):
+        ctx.log(f"site check: no post list: {(result.stderr or result.stdout).strip()[:300]}")
+        return []
+    paths: list[str] = []
+    for item in urls:
+        if item.rstrip("/").startswith(url) and "?" not in item:
+            path = item[len(url):] or "/"
+            if path not in ("/", "") and path not in paths:
+                paths.append(path)
+    return paths[:SAMPLE_PAGES]
+
+
+def fetch_originals(ctx: Context, paths: list[str]) -> dict[str, str]:
+    """The original site's pages at ``paths`` (only those that answer 200)."""
+    state = ctx.st
+    source = (state.get("source_home_url") or state.get("source_url") or "").rstrip("/")
+    if not source:
+        return {}
+    found: dict[str, str] = {}
+    for path in paths:
+        try:
+            status, body, _, away = health.fetch(source, state.get("source_ip"), path)
+        except (OSError, http.client.HTTPException) as error:
+            ctx.log(f"original {path}: no answer ({error})")
+            continue
+        ctx.log(f"original {path}: HTTP {status}, {len(body):,} characters" + (f", sends on to {away}" if away else ""))
+        if status == 200 and not away:
+            found[path] = body
+    return found
+
+
+def compare_with_original(ctx: Context, pages: list[health.PageCheck], originals: dict[str, str], url: str) -> list[health.Comparison]:
+    """Compare pages with the original; a page that looks blank next to it counts as broken."""
+    state = ctx.st
+    source = (state.get("source_home_url") or state.get("source_url") or "").rstrip("/")
+    results = []
+    for page in pages:
+        if page.broken or page.status != 200 or page.path not in originals:
+            continue
+        result = health.compare_pages(page.path, originals[page.path], page.body, source, url)
+        ctx.log(f"compare {result.summary()} {result.facts}")
+        results.append(result)
+        if result.verdict == "broken":
+            page.broken = True
+            page.ok = False
+            page.problem = "it looks blank or nearly empty next to the original"
+    return results
 
 
 def _plugin_states(ctx: Context, folder: Path) -> dict[str, str] | None:
@@ -202,8 +301,9 @@ def describe_problems(pages: list[health.PageCheck]) -> list[str]:
             groups.setdefault(reason, []).append(_page_name(page))
     lines = []
     for reason, names in groups.items():
-        who = " and the ".join(names)
-        lines.append(f"The {who}: {reason}")
+        named = [f"the {name}" if not name.startswith("/") else name for name in names]
+        who = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+        lines.append(f"{who[0].upper()}{who[1:]}: {reason}")
     return lines
 
 
@@ -225,6 +325,8 @@ def stage_check(ctx: Context) -> None:
     wp_content = site_content_dir(folder)
 
     tidy_leftovers(ctx, folder, wp_content)
+    with ctx.timed("clearing caches"):
+        clear_caches(ctx, folder)
 
     ctx.info("Opening your copy to make sure it works...")
     with ctx.timed("checking the copy"):
@@ -237,9 +339,17 @@ def stage_check(ctx: Context) -> None:
             )
             return
         state.set("site_check_ip", ip)
+        extra = sample_paths(ctx, folder, url)
+        originals = fetch_originals(ctx, ["/", *extra])
         started = health.now()
-        pages = health.check_site(url, ip)
-        ctx.log(f"site check at {ip}: {_describe_pages(pages)}")
+
+        def look():
+            found = health.check_site(url, ip, extra=extra)
+            compared = compare_with_original(ctx, found, originals, url)
+            ctx.log(f"site check at {ip}: {_describe_pages(found)}")
+            return found, compared
+
+        pages, comparisons = look()
 
         if health.site_broken(pages):
             # Try without each drop-in that is still there, most likely culprit first.
@@ -247,13 +357,12 @@ def stage_check(ctx: Context) -> None:
             before = first.problem + (f", HTTP {first.status}" if first.status and str(first.status) not in first.problem else "")
 
             def works():
-                retry = health.check_site(url, ip)
-                ctx.log(f"site check without a drop-in: {_describe_pages(retry)}")
-                return not health.site_broken(retry), retry
+                retry = look()
+                return not health.site_broken(retry[0]), retry
 
             item, retry = try_without_dropins(ctx, folder, wp_content, works, "the site showed an error with it and works without it")
             if item is not None:
-                pages = retry
+                pages, comparisons = retry
                 ctx.warn(f"Your copy showed an error ({before}) because of the leftover {item.describe()}. I set that file aside and the site works now.{_owner_hint(item)}")
 
     reached = [page for page in pages if page.status]
@@ -263,7 +372,11 @@ def stage_check(ctx: Context) -> None:
         ctx.warn(f"I could not open {url} on this server to look at it ({pages[0].problem}). Open the home page and the login page in a browser to check them.")
         return
     if not broken:
-        state.set("site_check", {"status": "ok", "at": time.time(), "pages": [page.summary() for page in pages]})
+        different = [item for item in comparisons if item.verdict == "different"]
+        state.set("site_check", {
+            "status": "ok", "at": time.time(), "pages": [page.summary() for page in pages],
+            "compared": len(comparisons), "different": [f"{url}{item.path}: {'; '.join(item.reasons)}" for item in different],
+        })
         if state.get("new_site_answers") is False:
             # It answered with an error before the fix; ask its address again.
             from wpmigrate.engine.stages_destination import check_address
@@ -271,7 +384,15 @@ def stage_check(ctx: Context) -> None:
             answered, detail = check_address(ctx, url)
             state.update({"new_site_answers": answered and detail[5:6] in ("2", "3"), "new_site_answer_detail": detail})
         notes = [f"{page.path}: {page.problem}" for page in pages if page.problem]
-        ctx.info("Your copy opens without errors: " + ", ".join(f"{'home page' if page.path == '/' else 'login page'} ✓" for page in pages) + ".")
+        ctx.info("Your copy opens without errors: " + ", ".join(f"{_page_name(page)} ✓" for page in pages[:2]) + (f", {len(pages) - 2} more page(s) ✓" if len(pages) > 2 else "") + ".")
+        same = [item for item in comparisons if item.verdict == "same"]
+        if comparisons and not different:
+            ctx.info(f"It looks the same as your original site ({len(same)} page(s) compared: text, size, images and title).")
+        elif different:
+            ctx.warn(f"{len(different)} of {len(comparisons)} page(s) look different from your original site. Please have a look at them.")
+            ctx.note("\n".join(f"• {url}{item.path}: {'; '.join(item.reasons)}" for item in different))
+        elif not originals:
+            ctx.log("site check: the original site's pages could not be fetched; nothing compared")
         for note in notes:
             ctx.log(f"site check note: {note}")
         for page in pages:
@@ -295,6 +416,9 @@ def stage_check(ctx: Context) -> None:
     lines = [f"• {problem}" for problem in problems]
     for line in errors[:2]:
         lines.append(f"• PHP says: {line}")
+    if any("blank or nearly empty" in page.problem for page in broken):
+        lines.append("• Those pages answer normally but show almost nothing of what the original shows. That is often a page builder or theme "
+                     "that does not run here (check that its plugin is active and its license allows the new address).")
     if not errors:
         lines.append("• PHP did not say why. The error log in your hosting panel shows the reason.")
     ctx.note("Your copy does not work yet. This is what I saw when I opened it:\n" + "\n".join(lines))

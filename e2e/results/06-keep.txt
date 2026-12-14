@@ -36,7 +36,7 @@
 
  ◆ Copying your site
   ✓ Found WordPress 7.2 running on PHP 8.2.36.
-  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,191 files) and
+  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,190 files) and
     336.0 KB of database (13 tables).
 
   Where the space goes:
@@ -64,8 +64,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,187 files · 6s
-  ✓ The database is copied over (180.4 KB).
+  ✓ Copying files  189 MB · 4,186 files · 6s
+  ✓ The database is copied over (185.1 KB).
 
  ◆ Setting up its new home
 
@@ -163,14 +163,18 @@ When it is created, the folder /home/wpuser/www/old.dest.test/public_html
 
  ◆ Putting everything in place
   ✓ Moved 1 other item(s) to
-    /home/wpuser/.wpmigrate/sites/src-a.test/backups/20261214-114144.
+    /home/wpuser/.wpmigrate/sites/src-a.test/backups/20261214-120509.
   ✓ The database file fits this server as it is.
   ✓ Importing the database  0.2 MB · 44 queries · 0s
   ✓ The files are in place in /home/wpuser/www/dest.test/public_html.
   ✓ Connected the copy to its database (wp-config.php).
   ✓ WordPress starts up fine in its new home.
   ✓ The copy is live at https://dest.test.
-  ✓ Your copy opens without errors: home page ✓, login page ✓.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
 
  ◆ Finishing up
 
@@ -182,7 +186,7 @@ When it is created, the folder /home/wpuser/www/old.dest.test/public_html
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✓ All done! Your site has been copied.  (29s)
+  ✓ All done! Your site has been copied.  (26s)
 
   • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
     address https://dest.test.
@@ -202,7 +206,7 @@ When it is created, the folder /home/wpuser/www/old.dest.test/public_html
     https://old.dest.test answered (HTTP 200). Search engines are asked not to
     index it.
   • Files that were in the folder before were moved to
-    /home/wpuser/.wpmigrate/sites/src-a.test/backups/20261214-114144.
+    /home/wpuser/.wpmigrate/sites/src-a.test/backups/20261214-120509.
   • Where the time went: copying the files 8s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 

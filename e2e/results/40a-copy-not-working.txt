@@ -36,7 +36,7 @@
 
  ◆ Copying your site
   ✓ Found WordPress 7.2 running on PHP 8.2.36.
-  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,192 files) and
+  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,191 files) and
     336.0 KB of database (13 tables).
 
   Where the space goes:
@@ -64,8 +64,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,188 files · 6s
-  ✓ The database is copied over (178.5 KB).
+  ✓ Copying files  189 MB · 4,187 files · 6s
+  ✓ The database is copied over (184.7 KB).
 
  ◆ Setting up its new home
 
@@ -98,10 +98,12 @@
   ✓ The files are in place in /home/wpuser/www/dest.test/public_html.
   ✓ Connected the copy to its database (wp-config.php).
   ✓ WordPress starts up fine in its new home.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
 
   Your copy does not work yet. This is what I saw when I opened it:
-  • The home page and the login page: WordPress stopped with a critical error,
-    a PHP fatal error (HTTP 500)
+  • The home page, the login page, /reviews/, /hello-from-source-a/ and
+    /hello-world/: WordPress stopped with a critical error, a PHP fatal error
+    (HTTP 500)
   • PHP says: Fatal error: Uncaught Error: Call to undefined function
     wpm_function_from_a_missing_library() in
     /srv/www/dest.test/public_html/wp-content/mu-plugins/wpm-web-only-fatal.php:4
@@ -120,11 +122,12 @@
   ✓ Cleaned up the temporary download and sign-in files.
   ✓ Removed the working files.
 
-  ✗ Your site has been copied, but it does not work yet.  (25s)
+  ✗ Your site has been copied, but it does not work yet.  (24s)
 
-  • Good to know: the copy does not work yet. The home page and the login
-    page: WordPress stopped with a critical error, a PHP fatal error (HTTP
-    500). PHP says: Fatal error: Uncaught Error: Call to undefined function
+  • Good to know: the copy does not work yet. The home page, the login page,
+    /reviews/, /hello-from-source-a/ and /hello-world/: WordPress stopped with
+    a critical error, a PHP fatal error (HTTP 500). PHP says: Fatal error:
+    Uncaught Error: Call to undefined function
     wpm_function_from_a_missing_library() in
     /srv/www/dest.test/public_html/wp-content/mu-plugins/wpm-web-only-fatal.php:4
     Fix that (often the PHP version in your hosting panel, or one plugin),

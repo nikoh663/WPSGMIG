@@ -9,7 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from wpmigrate.engine import health, stages_check
+import shutil
+import subprocess
+
+from wpmigrate.engine import caches, health, stages_check
 from wpmigrate.engine.context import Context, Options, Secrets
 from wpmigrate.engine.events import EventList, Status
 from wpmigrate.engine.prompts import ScriptedPrompter
@@ -177,6 +180,7 @@ class _Site(http.server.BaseHTTPRequestHandler):
     """A pretend copy: error 500 while wp-content/object-cache.php is there."""
 
     folder: Path
+    pages: dict = {}
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -197,6 +201,8 @@ class _Site(http.server.BaseHTTPRequestHandler):
             self._send(500, CRITICAL)
         elif path == "/wp-login.php":
             self._send(200, LOGIN_PAGE)
+        elif path in self.pages:
+            self._send(200, self.pages[path])
         elif path == "/":
             self._send(200, HOME_PAGE)
         else:
@@ -212,6 +218,73 @@ class _Site(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+ARTICLE = "<html><head><title>My Site</title></head><body><header>My Site menu</header><main>" + "<p>A long article about windows and doors, with many words in it.</p>" * 40 + '<img src="https://{host}/wp-content/uploads/a.jpg"><img src="https://{host}/wp-content/uploads/b.jpg"></main></body></html>'
+FRAME_ONLY = "<html><head><title>My Site</title></head><body><header>My Site menu</header><main></main></body></html>"
+
+
+class CompareTests(unittest.TestCase):
+    def test_same_page_at_another_address(self):
+        original = ARTICLE.format(host="old.example")
+        copy = ARTICLE.format(host="new.example:8443")
+        result = health.compare_pages("/", original, copy, "https://old.example", "https://new.example:8443")
+        self.assertEqual(result.verdict, "same", result.reasons)
+
+    def test_small_differences_are_tolerated(self):
+        original = ARTICLE.format(host="a.example")
+        copy = original.replace("<p>A long article about windows and doors, with many words in it.</p>", "<p>A long article about windows and doors.</p>", 2)
+        self.assertEqual(health.compare_pages("/", original, copy, "https://a.example", "https://a.example").verdict, "same")
+
+    def test_blank_looking_page_is_broken(self):
+        result = health.compare_pages("/", ARTICLE.format(host="a.example"), FRAME_ONLY, "https://a.example", "https://a.example")
+        self.assertEqual(result.verdict, "broken")
+        self.assertIn("characters of text", result.reasons[0])
+
+    def test_less_text_fewer_images_and_title(self):
+        original = ARTICLE.format(host="a.example")
+        copy = original.replace("<p>A long article about windows and doors, with many words in it.</p>", "", 10).replace("<img", "<span", 2).replace("My Site</title>", "Page not found</title>")
+        result = health.compare_pages("/", original, copy, "https://a.example", "https://a.example")
+        self.assertEqual(result.verdict, "different")
+        joined = " ".join(result.reasons)
+        self.assertIn("less text", joined)
+        self.assertIn("0 images instead of 2", joined)
+        self.assertIn("Page not found", joined)
+
+    def test_php_warnings_on_the_page(self):
+        original = ARTICLE.format(host="a.example")
+        copy = original.replace("<main>", "<main><b>Warning</b>:  Undefined array key \"x\" in /home/u/wp-content/themes/t/functions.php on line 12<br>")
+        result = health.compare_pages("/", original, copy, "https://a.example", "https://a.example")
+        self.assertEqual(result.verdict, "different")
+        self.assertIn("PHP warnings", result.reasons[0])
+
+    def test_visible_text_skips_scripts_and_head(self):
+        self.assertEqual(health.visible_text("<html><head><title>T</title><style>p{}</style></head><body><script>var a=1;</script><p>Hi &amp; bye</p></body></html>"), "Hi & bye")
+
+
+class CacheScriptTests(unittest.TestCase):
+    def test_script_is_valid_php(self):
+        php = shutil.which("php")
+        if not php:
+            self.skipTest("no php")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "clear.php"
+            path.write_text(caches.script())
+            result = subprocess.run([php, "-l", str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_builders_and_cache_plugins_covered(self):
+        names = [name for name, _ in caches.CLEARERS]
+        for name in ("Elementor", "Divi", "WPBakery", "Beaver Builder", "WP Rocket", "W3 Total Cache", "LiteSpeed Cache", "SiteGround Speed Optimizer", "Autoptimize"):
+            self.assertIn(name, names)
+
+    def test_parse(self):
+        self.assertEqual(caches.parse('Warning: x\n{"cleared":["Elementor"],"failed":[]}\n'), (["Elementor"], []))
+        self.assertEqual(caches.parse("Fatal error"), ([], []))
+
+
+class _Original(_Site):
+    """The original site: always fine."""
 
 
 class SiteCheckTests(unittest.TestCase):
@@ -248,6 +321,7 @@ class SiteCheckTests(unittest.TestCase):
 
     def _run(self, ctx, plugin_states=None):
         with mock.patch.object(stages_check, "find_copy_ip", return_value="127.0.0.1"), \
+                mock.patch.object(stages_check, "_cli", return_value=None), \
                 mock.patch.object(stages_check, "_plugin_states", return_value=plugin_states or {}):
             stages_check.stage_check(ctx)
 
@@ -340,6 +414,47 @@ class SiteCheckTests(unittest.TestCase):
         self.assertEqual((self.folder / "wp-config.php").stat().st_mode & 0o777, 0o640)
         self.assertIn("PHP says: Fatal error", " ".join(self._messages(ctx, Status.INFO)))
 
+    def _original(self, pages):
+        handler = type("Original", (_Site,), {"folder": Path(self.tmp.name) / "nothing", "pages": pages})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_looks_the_same_as_the_original(self):
+        original = self._original({"/": ARTICLE.format(host="127.0.0.1")})
+        self.server.RequestHandlerClass.pages = {"/": ARTICLE.format(host="site.test")}
+        ctx = self._context()
+        ctx.st.update({"source_url": original})
+        self._run(ctx)
+        self.assertEqual(ctx.st.get("site_check")["status"], "ok")
+        self.assertEqual(ctx.st.get("site_check")["compared"], 1)
+        self.assertTrue(any("looks the same as your original" in message for message in self._messages(ctx, Status.INFO)))
+
+    def test_blank_looking_copy_is_broken(self):
+        original = self._original({"/": ARTICLE.format(host="127.0.0.1")})
+        self.server.RequestHandlerClass.pages = {"/": FRAME_ONLY}
+        ctx = self._context()
+        ctx.st.update({"source_url": original})
+        with mock.patch.object(stages_check, "DEBUG_PAUSES", (0,)):
+            self._run(ctx)
+        check = ctx.st.get("site_check")
+        self.assertEqual(check["status"], "broken")
+        self.assertIn("blank or nearly empty", check["problems"][0])
+
+    def test_different_copy_is_a_warning(self):
+        article = ARTICLE.format(host="127.0.0.1")
+        original = self._original({"/": article})
+        self.server.RequestHandlerClass.pages = {"/": article.replace("<p>A long article about windows and doors, with many words in it.</p>", "", 12)}
+        ctx = self._context()
+        ctx.st.update({"source_url": original})
+        self._run(ctx)
+        check = ctx.st.get("site_check")
+        self.assertEqual(check["status"], "ok")
+        self.assertEqual(len(check["different"]), 1)
+        self.assertTrue(any("look different" in message for message in self._messages(ctx, Status.WARNING)))
+
     def test_leftover_maintenance_mode(self):
         (self.folder / ".maintenance").write_text("<?php $upgrading = 1;")
         ctx = self._context()
@@ -350,6 +465,7 @@ class SiteCheckTests(unittest.TestCase):
     def test_copy_not_reachable(self):
         ctx = self._context()
         with mock.patch.object(stages_check, "find_copy_ip", return_value=None), \
+                mock.patch.object(stages_check, "_cli", return_value=None), \
                 mock.patch.object(stages_check, "_plugin_states", return_value={}):
             stages_check.stage_check(ctx)
         self.assertEqual(ctx.st.get("site_check")["status"], "unreached")

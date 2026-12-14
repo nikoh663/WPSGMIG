@@ -269,17 +269,38 @@ its cache server (Redis, Memcached) is missing, every page answers with error
    file left by an update that was running during the copy is set aside too.
    If WordPress still does not start, the remaining drop-ins are tried one at
    a time.
-2. **The home page and the login page are opened** on this server, at its own
+2. **The copy's caches are cleared** with WordPress and its plugins loaded, so
+   the check sees what a first visitor sees: the object cache, transients,
+   caching plugins (WP Rocket, W3 Total Cache, LiteSpeed Cache, WP Super
+   Cache, WP Fastest Cache, SiteGround Speed Optimizer, WP-Optimize,
+   Autoptimize, Hummingbird, Cache Enabler, Comet Cache, Breeze, Swift
+   Performance, Perfmatters, FlyingPress, Nginx Helper, Powered Cache) and the
+   generated CSS of page builders (Elementor, Divi, WPBakery, Beaver Builder,
+   Avada, Oxygen, Bricks, Spectra). A plugin that is not installed is
+   skipped. The original site is never touched. The list is `CLEARERS` in
+   `wpmigrate/engine/caches.py`.
+3. **The home page and the login page are opened** on this server, at its own
    address (proven by reading back a random file put in the site's folder), so
    this also works before the domain's DNS points here. Certificates are not
    checked for this. A server error (5xx), a PHP fatal or parse error, "Error
    establishing a database connection", maintenance mode, or a blank page
    counts as broken. A login page that a security plugin has hidden is fine.
-3. **If a page is broken**, the drop-ins that are still there are set aside
+   Up to three recently changed posts and pages are opened as well.
+4. **The pages are compared with the original site.** The same pages are
+   fetched from the original (at the old server's address when the domain
+   already points here) and compared after the old address is replaced by the
+   new one: visible text, HTML size, number of images and the title. Up to 10%
+   difference counts as the same (dates, "latest posts", caching). A page with
+   less than half of the original's text or size counts as broken, even with
+   HTTP 200 (a blank page, or only the theme's frame). Smaller differences,
+   PHP warnings printed on the page, missing images or another title are
+   listed as pages to look at. The tolerances are at the end of
+   `wpmigrate/engine/health.py`.
+5. **If a page is broken**, the drop-ins that are still there are set aside
    one at a time; the one that fixes the site stays aside and the others go
    back. If its plugin is still active, the tool says to check its cache
    settings, because the plugin may write the file again.
-4. **If the copy is still broken**, the tool asks PHP why: for a few seconds
+6. **If the copy is still broken**, the tool asks PHP why: for a few seconds
    `wp-config.php` shows errors only to requests that carry a random token
    (visitors see the normal page), the broken pages are opened again, and
    `wp-config.php` is put back exactly as it was. It also reads new fatal

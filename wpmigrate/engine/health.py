@@ -225,6 +225,7 @@ class PageCheck:
     problem: str = ""  # plain-language reason when not ok
     detail: str = ""  # the first error line seen in the page, if any
     redirect: str = ""
+    body: str = field(default="", repr=False)  # kept for comparing with the original
 
     def summary(self) -> str:
         shown = f"HTTP {self.status}" if self.status else "no answer"
@@ -318,7 +319,7 @@ def check_page(url: str, ip: str | None, path: str, *, expect_login: bool = Fals
     except (OSError, http.client.HTTPException) as error:
         page.problem = f"no answer ({error or error.__class__.__name__})"
         return page
-    page.status, page.url = status, final
+    page.status, page.url, page.body = status, final, body
     if away:
         page.redirect = away
         page.ok = True
@@ -333,8 +334,10 @@ def check_page(url: str, ip: str | None, path: str, *, expect_login: bool = Fals
 PAGES: tuple[tuple[str, bool], ...] = (("/", False), ("/wp-login.php", True))
 
 
-def check_site(url: str, ip: str | None, *, timeout: float = 20.0) -> list[PageCheck]:
-    return [check_page(url, ip, path, expect_login=login, timeout=timeout) for path, login in PAGES]
+def check_site(url: str, ip: str | None, *, timeout: float = 20.0, extra: tuple[str, ...] | list[str] = ()) -> list[PageCheck]:
+    """The home page, the login page and ``extra`` paths (for example a few posts)."""
+    wanted = list(PAGES) + [(path, False) for path in extra if path not in {p for p, _ in PAGES}]
+    return [check_page(url, ip, path, expect_login=login, timeout=timeout) for path, login in wanted]
 
 
 def site_broken(pages: list[PageCheck]) -> bool:
@@ -420,3 +423,103 @@ def recent_fatal_errors(files: list[Path], since: float, *, limit: int = 3) -> l
 
 def now() -> float:
     return time.time()
+
+
+# -- comparing with the original -----------------------------------------------------
+
+# Two pages count as the same when the copy's visible text is within this share
+# of the original's (dates, "latest posts" and cache differences move it a bit).
+TOLERANCE = 0.10
+# Below this share of the original's text or HTML, the page is broken (blank,
+# or only the theme's frame without the content).
+BROKEN_BELOW = 0.50
+# More text than this suggests PHP warnings or error messages on the page.
+MORE_THAN = 1.25
+# Pages with less visible text than this are compared by size only.
+MIN_TEXT = 200
+
+_INVISIBLE = re.compile(r"<(head|script|style|noscript|template|svg)\b[^>]*>.*?</\1\s*>", re.S | re.I)
+_PHP_NOTICES = re.compile(r"\b(?:Warning|Deprecated|Notice|Fatal error)\s*:\s+\S.*? in /\S+ on line \d+", re.S)
+
+
+def visible_text(html: str) -> str:
+    import html as html_module
+
+    text = _INVISIBLE.sub(" ", html)
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", html_module.unescape(text)).strip()
+
+
+def page_title(html: str) -> str:
+    import html as html_module
+
+    match = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+    return re.sub(r"\s+", " ", html_module.unescape(match.group(1))).strip() if match else ""
+
+
+def image_count(html: str) -> int:
+    return len(re.findall(r"<img\b", _INVISIBLE.sub(" ", html), re.I))
+
+
+def with_new_address(html: str, old_url: str, new_url: str) -> str:
+    """The original's HTML with its address written as the copy's, so sizes compare fairly."""
+    old_url, new_url = old_url.rstrip("/"), new_url.rstrip("/")
+    if not old_url or old_url == new_url:
+        return html
+    old_host = urllib.parse.urlsplit(old_url).netloc
+    new_host = urllib.parse.urlsplit(new_url).netloc
+    old_rest = old_url.split("://", 1)[-1]
+    new_rest = new_url.split("://", 1)[-1]
+    for old, new in ((old_rest, new_rest), (old_rest.replace("/", "\\/"), new_rest.replace("/", "\\/")), (old_host, new_host)):
+        if old:
+            html = html.replace(old, new)
+    return html
+
+
+@dataclass
+class Comparison:
+    """How one page of the copy compares with the same page of the original."""
+
+    path: str
+    verdict: str = "same"  # same, different, broken, skipped
+    reasons: list[str] = field(default_factory=list)
+    facts: dict = field(default_factory=dict)
+
+    def summary(self) -> str:
+        return f"{self.path}: {self.verdict}" + (f" ({'; '.join(self.reasons)})" if self.reasons else "")
+
+
+def compare_pages(path: str, original: str, copy: str, old_url: str, new_url: str) -> Comparison:
+    """Compare the copy's page with the original's: visible text, HTML size, images, title."""
+    original = with_new_address(original, old_url, new_url)
+    o_text, c_text = visible_text(original), visible_text(copy)
+    o_bytes, c_bytes = len(original.encode("utf-8")), len(copy.encode("utf-8"))
+    o_images, c_images = image_count(original), image_count(copy)
+    o_title, c_title = page_title(original), page_title(copy)
+    result = Comparison(path, facts={
+        "text": [len(o_text), len(c_text)], "bytes": [o_bytes, c_bytes], "images": [o_images, c_images], "title": [o_title, c_title],
+    })
+    text_share = len(c_text) / len(o_text) if len(o_text) >= MIN_TEXT else None
+    byte_share = c_bytes / o_bytes if o_bytes >= 2000 else None
+    broken, different = [], []
+    if text_share is not None and text_share < BROKEN_BELOW:
+        broken.append(f"it shows {len(c_text):,} characters of text, the original {len(o_text):,} ({text_share:.0%})")
+    elif text_share is not None and text_share < 1 - TOLERANCE:
+        different.append(f"{1 - text_share:.0%} less text than the original")
+    if byte_share is not None and byte_share < BROKEN_BELOW:
+        broken.append(f"the page is {byte_share:.0%} of the original's size ({c_bytes:,} bytes against {o_bytes:,})")
+    notices = [m.group(0) for m in _PHP_NOTICES.finditer(c_text)] if not _PHP_NOTICES.search(o_text) else []
+    if notices:
+        different.append("PHP warnings are printed on the page: " + re.sub(r"\s+", " ", notices[0])[:160])
+    elif text_share is not None and text_share > MORE_THAN:
+        different.append(f"{text_share - 1:.0%} more text than the original")
+    if o_images and c_images < o_images - max(1, int(o_images * TOLERANCE)):
+        different.append(f"{c_images} images instead of {o_images}")
+    if o_title and c_title.casefold() != o_title.casefold():
+        different.append(f"the title is \"{c_title[:80]}\" instead of \"{o_title[:80]}\"")
+    if broken:
+        result.verdict, result.reasons = "broken", broken + different
+    elif different:
+        result.verdict, result.reasons = "different", different
+    return result
