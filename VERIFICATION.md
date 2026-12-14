@@ -244,3 +244,23 @@ caches of caching plugins and page builders. Unit tests: `CompareTests`,
 | 41 | Every page of the copy answers 200 with only an empty frame (`leftover-cache.sh blank`) | `41-blank-looking-copy.txt` | Pass. "The home page, /reviews/, /hello-from-source-a/ and /hello-world/: it looks blank or nearly empty next to the original (HTTP 200)" (103 bytes against about 21,000, no text against 44 to 181 characters), with the page-builder hint. Exit 17. |
 | 42 | A stand-in page builder keeps generated CSS with the old address in `wp-content/et-cache` (`leftover-cache.sh builder`) | `42-page-builder-cache-cleared.txt` | Pass. "Cleared the copy's caches (Divi)": the builder's clearing call ran on the copy and its CSS files were removed. 4 pages compared, the same as the original. |
 | 1, 6, 9, 20, 38, 39, 40 | Run again with the comparison | the same transcripts | Pass. "It looks the same as your original site (4 page(s) compared)" in each; 40a still exit 17 with "PHP says", 40b exit 0. Clearing caches takes about 1 s, the comparison under 1 s. |
+
+## 1.8.0: signing in through the browser
+
+Test fixture `e2e/env/test-login-guard.php` (a must-use plugin on src-a.test)
+stands in for a CAPTCHA plugin (`captcha`: reCAPTCHA box on the login form,
+every form login refused) or a two-step login plugin (`2fa`: a correct
+password leads to a code screen that accepts no code). `e2e/env/browser-session.sh`
+makes a real WordPress session for admin in the source container, as a person
+signing in in the browser would, and writes it as a Chrome "Copy as cURL"
+command (bash or cmd flavour). `drive.py` pastes it with `send_file`, as a
+terminal paste. Unit tests: `tests/test_browser_session.py` (bash, cmd,
+PowerShell, Firefox and plain Cookie pastes; wrong site; rejected sign-in;
+sign-out; hidden multi-line reading in a real pseudo-terminal, including a
+6,000-character line).
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 43 | Login page has a CAPTCHA; the person pastes a bash Copy as cURL | `43-captcha-browser-sign-in.txt` | Pass. "The login page of your original site asks for a CAPTCHA", then the four browser steps; after the paste "Signed in to your original site with your browser's sign-in." The copy finished (exit 0). At cleanup "Signed out of your original site, so the browser sign-in you pasted no longer works". Afterwards the pasted cookies get 302 to wp-login.php (reauth=1); no cookie value is in ~/.wpmigrate or the transcript. |
+| 44 | Two-step login after a correct password; the person pastes a Windows cmd Copy as cURL | `44-two-step-browser-sign-in-cmd.txt` | Pass. "The administrator account uses two-step login", the paste is accepted, the copy finishes and the session is signed out (exit 0). |
+| 45 | CAPTCHA, and the person presses Enter without pasting | `45-captcha-enter-for-manual.txt` | Pass. "You chose to do the steps on your original site by hand; the instructions follow." and the usual manual steps with the Migration Token appear. |

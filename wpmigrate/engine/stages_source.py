@@ -19,7 +19,9 @@ from wpmigrate.engine.pinning import pins_for
 from wpmigrate.engine.reprint import ReprintRunner
 from wpmigrate.engine import destination as dest_module
 from wpmigrate.engine.destination import address_for_folder
-from wpmigrate.engine.source import SourceSite, WrongPassword, normalize_site_url, reprint_api_url
+from wpmigrate.engine.browser_session import PasteNotUnderstood, parse_paste
+from wpmigrate.engine.source import BrowserSessionRejected, SourceSite, WrongPassword, normalize_site_url, reprint_api_url
+from wpmigrate.engine.wpparse import PageKind
 from wpmigrate.engine.state import RunLock, SitePaths, StateStore, site_slug
 from wpmigrate.engine.system import LocalSystem
 from wpmigrate.engine.wpcli import download, sha256
@@ -34,7 +36,8 @@ def private_root(ctx: Context) -> Path:
 def http_client(ctx: Context) -> HttpClient:
     return HttpClient(
         cookie_file=ctx.p.cookie_file,
-        user_agent=ctx.options.user_agent,
+        # A sign-in pasted from the browser keeps working with that browser's name.
+        user_agent=ctx.st.get("browser_user_agent") or ctx.options.user_agent,
         allow_http=ctx.options.allow_http,
         log=ctx.log,
         sleep=ctx.options.sleep,
@@ -421,40 +424,121 @@ def stage_requirements(ctx: Context) -> None:
 
 # -- stages 3-5 with the manual fallback ---------------------------------------
 
+# Login problems a person can get past in their own browser. A blocked IP or
+# rate limit is about this server, so a browser sign-in would not help.
+BROWSER_SIGN_IN_KINDS = frozenset({
+    PageKind.CAPTCHA, PageKind.TWO_FACTOR, PageKind.LOGIN_PAGE_MISSING, PageKind.BOT_CHALLENGE,
+    PageKind.CLOUDFLARE_CHALLENGE, PageKind.UNKNOWN,
+})
+BROWSER_PASTE_ATTEMPTS = 3
+
+
+def browser_sign_in(ctx: Context, site: SourceSite, problem: SourceStepFailed) -> None:
+    """Let the person sign in in their browser and paste that sign-in here.
+
+    Raises ``SourceStepFailed`` (the manual route) when it cannot be done.
+    """
+    what = getattr(problem, "what", None) or problem.reason
+    ctx.warn(what)
+    steps = [
+        f"In your browser, open {site.admin_url} and sign in as usual (solve the check or enter the code there).",
+        "Press F12 (on a Mac: Cmd+Option+I) to open the developer tools, and choose the Network tab.",
+        "Reload the page. A list of requests appears.",
+        "Right-click the first one (the page itself) and choose Copy → Copy as cURL. Any flavour works (bash, cmd or PowerShell).",
+    ]
+    if ctx.st.get("source_ip"):
+        domain = (site.site_url.split("://", 1)[-1].split("/", 1)[0])
+        steps.insert(1, f"  If that opens your new hosting instead of the old one, add the line \"{ctx.st.get('source_ip')} {domain}\" to your computer's hosts file first.")
+    ctx.emit(
+        Status.ACTION_REQUIRED,
+        "No problem, we can sign in through your browser instead. It takes about a minute:",
+        action_required=numbered(steps),
+    )
+    ctx.note("I only use that sign-in for your original site, keep it in a private file, and sign it out again when the copy is finished.")
+    for attempt in range(1, BROWSER_PASTE_ATTEMPTS + 1):
+        try:
+            text = ctx.prompter.ask_secret(SecretQuestion(
+                "browser_session",
+                "Paste it here and press Enter (it is not shown). To do the steps on your original site by hand instead, just press Enter.",
+                multiline=True,
+            ))
+        except NoAnswerAvailable as error:
+            raise SourceStepFailed(problem.reason, code=problem.code) from error
+        if not (text or "").strip():
+            raise SourceStepFailed("You chose to do the steps on your original site by hand; the instructions follow.", code="MANUAL_REQUESTED")
+        try:
+            session = parse_paste(text)
+        except PasteNotUnderstood as error:
+            ctx.warn(f"{error} Please copy the request of a wp-admin page with Copy → Copy as cURL, and paste the whole thing.")
+            continue
+        for _, value in session.cookies:
+            if len(value) >= 8:
+                ctx.redactor.add(value)
+        ctx.log(f"browser sign-in: cookies {', '.join(name for name, _ in session.cookies)}; user agent given: {bool(session.user_agent)}")
+        try:
+            site.use_browser_session(session)
+        except BrowserSessionRejected as error:
+            ctx.warn(f"{error.what} {error.next_step}")
+            continue
+        ctx.st.update({"signed_in_with": "browser", "browser_user_agent": session.user_agent})
+        ctx.info("Signed in to your original site with your browser's sign-in.")
+        return
+    raise SourceStepFailed(what + " Signing in through the browser did not work either.", code="BROWSER_SESSION_FAILED")
+
+
+def ensure_signed_in(ctx: Context, site: SourceSite) -> None:
+    """Sign in to the source: saved session, then password, then the browser."""
+    site.discover()
+    if site.is_logged_in():
+        ctx.info("Still signed in to your original site.")
+        return
+    try:
+        site.check_login_page()
+    except SourceStepFailed as problem:
+        if problem.code not in BROWSER_SIGN_IN_KINDS:
+            raise
+        browser_sign_in(ctx, site, problem)
+        return
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            site.login(ctx.st.get("admin_user"), admin_password(ctx))
+            ctx.st.set("signed_in_with", "password")
+            break
+        except SourceStepFailed as problem:
+            if problem.code not in BROWSER_SIGN_IN_KINDS:
+                raise
+            browser_sign_in(ctx, site, problem)
+            break
+        except WrongPassword as error:
+            ctx.st.set("failed_logins", int(ctx.st.get("failed_logins", 0)) + 1)
+            ctx.secrets.admin_password = None
+            if attempts >= constants.MAX_LOGIN_ATTEMPTS:
+                raise LoginFailed(
+                    f"Your original site did not accept the username and password ({attempts} tries). The tool stopped so the account does not get locked.",
+                    "Check the login in a browser, then run the tool again. If you cannot log in automatically, run it with --manual to do the source steps yourself.",
+                    code="WRONG_PASSWORD",
+                ) from error
+            ctx.warn(f"{error.what} {error.next_step}")
+            try:
+                user = ctx.prompter.ask_text(TextQuestion("admin_user_retry", "Admin username", default=ctx.st.get("admin_user")))
+                ctx.st.set("admin_user", user.strip() or ctx.st.get("admin_user"))
+                admin_password(ctx)
+            except NoAnswerAvailable:
+                raise LoginFailed(error.what, "Check the username and password, then run the tool again.", code="WRONG_PASSWORD") from error
+    ctx.st.set("failed_logins", 0)
+
+
 def stage_login(ctx: Context) -> None:
-    """Log in to wp-admin of the source and check the account is an administrator."""
+    """Sign in to wp-admin of the source and check the account is an administrator."""
     if ctx.options.manual_source_steps or ctx.st.get("manual_source_steps"):
         raise SourceStepFailed("You chose to do the source steps yourself.", code="MANUAL_REQUESTED")
     site = source_site(ctx)
-    site.discover()
-    if site.is_logged_in():
-        ctx.info("Still logged in to your original site from the previous run.")
-    else:
-        attempts = 0
-        while True:
-            attempts += 1
-            try:
-                site.login(ctx.st.get("admin_user"), admin_password(ctx))
-                break
-            except WrongPassword as error:
-                ctx.st.set("failed_logins", int(ctx.st.get("failed_logins", 0)) + 1)
-                ctx.secrets.admin_password = None
-                if attempts >= constants.MAX_LOGIN_ATTEMPTS:
-                    raise LoginFailed(
-                        f"Your original site did not accept the username and password ({attempts} tries). The tool stopped so the account does not get locked.",
-                        "Check the login in a browser, then run the tool again. If you cannot log in automatically, run it with --manual to do the source steps yourself.",
-                        code="WRONG_PASSWORD",
-                    ) from error
-                ctx.warn(f"{error.what} {error.next_step}")
-                try:
-                    user = ctx.prompter.ask_text(TextQuestion("admin_user_retry", "Admin username", default=ctx.st.get("admin_user")))
-                    ctx.st.set("admin_user", user.strip() or ctx.st.get("admin_user"))
-                    admin_password(ctx)
-                except NoAnswerAvailable:
-                    raise LoginFailed(error.what, "Check the username and password, then run the tool again.", code="WRONG_PASSWORD") from error
-    ctx.st.set("failed_logins", 0)
+    ensure_signed_in(ctx, site)
     site.check_administrator()
-    ctx.info("Signed in to your original site.")
+    if ctx.st.get("signed_in_with") != "browser":
+        ctx.info("Signed in to your original site.")
 
 
 def stage_plugin(ctx: Context) -> None:

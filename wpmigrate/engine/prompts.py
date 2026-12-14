@@ -30,10 +30,15 @@ class TextQuestion:
 
 @dataclass(frozen=True)
 class SecretQuestion:
-    """Hidden input such as a password. Never stored by the engine."""
+    """Hidden input such as a password. Never stored by the engine.
+
+    ``multiline`` accepts a pasted command that runs over several lines
+    (lines ending in \\, ^ or `), read until the command is complete.
+    """
 
     key: str
     text: str
+    multiline: bool = False
 
 
 @dataclass(frozen=True)

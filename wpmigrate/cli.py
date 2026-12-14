@@ -28,6 +28,69 @@ from wpmigrate.redact import Redactor
 from wpmigrate.ui import Renderer, Terminal
 
 
+def read_hidden_paste(prompt: str, *, settle_seconds: float = 0.4) -> str:
+    """Read a pasted, possibly multi-line command without showing it.
+
+    getpass would read one line only (and flushes the rest of a paste), and
+    the terminal's line mode cuts lines at 4095 characters, so this reads
+    the terminal in raw-ish mode with echo off until the command is complete
+    and no more input follows for a moment.
+    """
+    from wpmigrate.engine.browser_session import looks_unfinished
+
+    try:
+        import select
+        import termios
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except (ImportError, OSError):
+        sys.stdout.write(prompt)
+        sys.stdout.flush()
+        text = ""
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                if text:
+                    return text
+                raise EOFError
+            text += line
+            if not text.strip() or not looks_unfinished(text):
+                return text
+    os.write(fd, prompt.encode())
+    old = termios.tcgetattr(fd)
+    new = termios.tcgetattr(fd)
+    new[3] &= ~(termios.ECHO | termios.ICANON)
+    new[6][termios.VMIN] = 1
+    new[6][termios.VTIME] = 0
+    buffer = bytearray()
+    try:
+        termios.tcsetattr(fd, termios.TCSADRAIN, new)
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise EOFError
+            for byte in chunk:
+                if byte == 4 and not buffer:  # Ctrl-D
+                    raise EOFError
+                if byte in (8, 127):
+                    if buffer:
+                        buffer.pop()
+                    continue
+                buffer.append(10 if byte == 13 else byte)
+            text = buffer.decode("utf-8", "replace")
+            if not text.endswith("\n"):
+                continue
+            if text.strip() and looks_unfinished(text):
+                continue
+            ready, _, _ = select.select([fd], [], [], settle_seconds)
+            if ready:
+                continue  # more of the paste is still arriving
+            return text if text.strip() else ""
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        os.write(fd, b"\n")
+        os.close(fd)
+
+
 class TerminalPrompter:
     """Asks in the terminal, unless an option already gave the answer."""
 
@@ -96,6 +159,8 @@ class TerminalPrompter:
             raise NoAnswerAvailable(question.text)
         self._question(question.text, None if "not shown" in question.text else "It is not shown while you type.")
         try:
+            if question.multiline:
+                return read_hidden_paste(self._arrow())
             return getpass.getpass(self._arrow())
         except EOFError as error:
             raise NoAnswerAvailable(question.text) from error
