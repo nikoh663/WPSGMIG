@@ -11,6 +11,7 @@ from wpmigrate.engine.errors import AuthorizationNeeded, Cancelled, MigrationErr
 from wpmigrate.engine.events import Status
 from wpmigrate.engine.prompts import NoAnswerAvailable
 from wpmigrate.engine.stages_destination import stage_deploy, stage_destination
+from wpmigrate.engine.stages_check import stage_check
 from wpmigrate.engine.stages_finish import stage_cleanup_source, stage_summary
 from wpmigrate.engine.stages_source import manual_fallback, stage_authorize, stage_collect, stage_login, stage_plugin, stage_requirements
 from wpmigrate.engine.stages_reach import check_source_address
@@ -28,6 +29,7 @@ STAGES: list[tuple[str, str, Stage]] = [
     ("download", "Downloading the site", stage_download),
     ("destination", "Setting up the destination", stage_destination),
     ("deploy", "Installing the copied site", stage_deploy),
+    ("check", "Checking that the copy works", stage_check),
     ("cleanup_source", "Tidying up your original site", stage_cleanup_source),
     ("summary", "Summary", stage_summary),
 ]
@@ -99,6 +101,11 @@ class Engine:
                     index = STAGE_NAMES.index("login")
                     continue
                 index += 1
+            if (ctx.st.get("site_check") or {}).get("status") == "broken":
+                # Check again (and show the summary again) on the next run.
+                ctx.st.reset_stage("check")
+                ctx.st.reset_stage("summary")
+                return ExitCode.SITE_NOT_WORKING
             return ExitCode.SUCCESS
         except NoAnswerAvailable as error:
             failure = MigrationError(

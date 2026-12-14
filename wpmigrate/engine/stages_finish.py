@@ -114,6 +114,7 @@ def stage_summary(ctx: Context) -> None:
         f"Your copy lives in {folder} and uses the address {new_url}.",
         f"Its database is {state.get('dest_db', {}).get('name')} on {state.get('dest_db', {}).get('host')}.",
     ]
+    check = state.get("site_check") or {}
     same_address = new_url.rstrip("/") == (state.get("source_home_url") or state.get("source_url")).rstrip("/")
     if same_address and state.get("source_ip"):
         lines.append(
@@ -123,10 +124,23 @@ def stage_summary(ctx: Context) -> None:
         )
     elif same_address:
         lines.append("The domain still points to the old server. To make visitors see the copy, switch the domain's DNS (or its nameservers) to this hosting account. Until then you can preview it with the hosts-file line below.")
+    elif check.get("status") == "broken":
+        pass  # said above
     elif state.get("new_site_answers"):
         lines.append(f"It is live now. Open it: {new_url}")
     else:
         lines.append(f"It does not answer at {new_url} yet. Make sure the domain {site_domain(new_url)} points to this hosting account.")
+    if check.get("status") == "broken":
+        why = "; ".join(problem[0].lower() + problem[1:] for problem in check.get("problems") or check.get("pages") or [])
+        error = (check.get("errors") or [""])[0]
+        lines.insert(0, f"Good to know: the copy does not work yet. {why[0].upper() + why[1:]}." + (f" PHP says: {error}" if error else "") + " Fix that (often the PHP version in your hosting panel, or one plugin), then run me again and I will check once more.")
+    elif check.get("status") == "ok":
+        lines.append("I opened it on this server: the home page and the login page work.")
+    elif check.get("status") == "unreached":
+        lines.append("Good to know: I could not open it on this server to check it. Once the domain is set up here, open the home page and the login page in a browser.")
+    for item in state.get("set_aside") or []:
+        name = item["file"][len(folder) + 1:] if folder and item["file"].startswith(folder + "/") else item["file"]
+        lines.append(f"Good to know: I set aside {name}, because {item['reason']}. It is kept in {item['kept']}; to put it back, run: mv {item['kept']} {item['file']}")
     if state.get("excluded_count"):
         lines.append(f"Leftover backups were not copied ({state.get('excluded_count'):,} file(s), {human_size(state.get('excluded_bytes') or 0)}). They are still on your original site.")
     lines.append("Have a look around: the home page, a few posts and pages, images, the admin login, contact forms, and any shop checkout.")
@@ -160,7 +174,10 @@ def stage_summary(ctx: Context) -> None:
         lines.append(timing)
     lines.append(f"The log of this copy is kept in {ctx.p.root}.")
     hosts = _hosts_entry(ctx, Path(folder), new_url)
-    ctx.emit(Status.DONE, "All done! Your site has been copied.", action_required="\n".join(f"- {line}" for line in lines), **hosts)
+    if check.get("status") == "broken":
+        ctx.emit(Status.DONE, "Your site has been copied, but it does not work yet.", action_required="\n".join(f"- {line}" for line in lines), site_problem=True, **hosts)
+    else:
+        ctx.emit(Status.DONE, "All done! Your site has been copied.", action_required="\n".join(f"- {line}" for line in lines), **hosts)
     own = state.get("tool_location")
     if own and folder and Path(own).exists() and str(Path(own).resolve()).startswith(str(Path(folder).resolve()) + "/"):
         try:

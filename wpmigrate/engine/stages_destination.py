@@ -915,6 +915,12 @@ def _install_plugins(ctx: Context, folder: Path) -> None:
         ctx.info(f"All {len(results)} plugin(s) are installed and active.")
 
 
+def dest_has_dropins(wp_content: Path) -> bool:
+    from wpmigrate.engine.health import DROPINS
+
+    return any((wp_content / name).is_file() for name in DROPINS)
+
+
 def stage_deploy(ctx: Context) -> None:
     """Import the database, put the files in place, configure and check WordPress."""
     state = ctx.st
@@ -954,7 +960,22 @@ def stage_deploy(ctx: Context) -> None:
         if result.exit_code != 0:
             raise DestinationFailed(f"Removing the old host's own plugins failed: {result.error or (result.stderr_tail[-1:] or [''])[0]}", "Run the tool again to retry.")
         state.set("runtime_applied", True)
+    # Leftover drop-ins (object-cache.php and friends) whose plugin, cache
+    # server or old host is not here stop WordPress before any plugin loads.
+    from wpmigrate.engine.stages_check import site_content_dir, tidy_leftovers, try_without_dropins
+
+    wp_content = site_content_dir(folder)
+    tidy_leftovers(ctx, folder, wp_content)
     result = runner.run(["recover", f"--fs-root={folder}"], stage="deploy")
+    if result.exit_code != 0 and dest_has_dropins(wp_content):
+        def works():
+            again = runner.run(["recover", f"--fs-root={folder}"], stage="deploy")
+            return again.exit_code == 0, again
+
+        item, again = try_without_dropins(ctx, folder, wp_content, works, "WordPress could not start with it and starts without it")
+        if item is not None:
+            result = again
+            ctx.warn(f"WordPress could not start because of the leftover {item.describe()}. I set that file aside, and it starts now.")
     report = result.data_record(lambda record: "disabled_plugins" in record) or {}
     disabled = report.get("disabled_plugins") or []
     if disabled:
@@ -977,7 +998,8 @@ def stage_deploy(ctx: Context) -> None:
         if good:
             ctx.info(f"The copy is live at {new_url}.")
         elif answered:
-            ctx.warn(f"{new_url} answered with an error ({detail}). Open it in a browser; if it stays broken, check the site's PHP version and the error log in your hosting panel.")
+            # Looked at closely (and leftover cache files fixed) in the "check" stage.
+            ctx.log(f"{new_url} answered with an error ({detail}); the site check follows")
         else:
             ctx.warn(f"{new_url} does not answer yet ({detail}). That is normal until its domain points to this hosting account.")
     _install_plugins(ctx, folder)

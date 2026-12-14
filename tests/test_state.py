@@ -124,7 +124,7 @@ class ResumeTests(unittest.TestCase):
             ctx = self._context({})
             code = runner_module.Engine(ctx).run()
             self.assertEqual(code, 0)
-            self.assertEqual(self.calls, ["download", "destination", "deploy", "cleanup_source", "summary"])
+            self.assertEqual(self.calls, ["download", "destination", "deploy", "check", "cleanup_source", "summary"])
             failed = [event for event in ctx.sink.events if event.status == Status.FAILED]
             self.assertEqual(failed, [])
 
@@ -197,13 +197,13 @@ class FreshStartTests(unittest.TestCase):
         self._fail_once()
         ctx, code = self._run_again({})
         self.assertEqual(code, 0)
-        self.assertEqual(self.calls, ["deploy", "cleanup_source", "summary"])
+        self.assertEqual(self.calls, ["deploy", "check", "cleanup_source", "summary"])
 
     def test_fresh_option_starts_from_the_beginning(self):
         paths = self._fail_once()
         ctx, code = self._run_again({}, fresh=True)
         self.assertEqual(code, 0)
-        self.assertEqual(self.calls, ["requirements", "login", "plugin", "authorize", "download", "destination", "deploy", "cleanup_source", "summary"])
+        self.assertEqual(self.calls, ["requirements", "login", "plugin", "authorize", "download", "destination", "deploy", "check", "cleanup_source", "summary"])
         self.assertNotIn("continue_or_fresh", ctx.prompter.asked)
         # The earlier attempt's progress is set aside, not reused.
         self.assertEqual(len(list(paths.root.glob("state-abandoned-*.json"))), 1)
@@ -228,7 +228,7 @@ class FreshStartTests(unittest.TestCase):
         ctx, code = self._run_again({"continue_or_fresh": "fresh"})
         self.assertEqual(code, 0)
         self.assertEqual(self.calls[0], "requirements")
-        self.assertEqual(len(self.calls), 9)
+        self.assertEqual(len(self.calls), 10)
 
     def test_fresh_remembers_what_to_tidy_on_the_source(self):
         self._fail_once()

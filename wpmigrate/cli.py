@@ -172,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Every option can also be set as an environment variable, for example WPMIGRATE_SOURCE or WPMIGRATE_DB_NAME. "
             "Passwords are only read from WPMIGRATE_ADMIN_PASSWORD and WPMIGRATE_DB_PASSWORD (or asked for), never from options. "
             "Exit codes: 0 success, 10 login failed, 11 source authorization needed, 12 transfer failed, 13 destination setup failed, "
-            "14 cancelled, 15 server requirements missing, 16 already running, 1 other error."
+            "14 cancelled, 15 server requirements missing, 16 already running, 17 the copy is in place but does not open without errors, 1 other error."
         ),
     )
     add = parser.add_argument
@@ -355,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
     renderer.end_live()
     if ctx.paths is not None and code != 0:
         renderer.hint(f"  A detailed log is in {ctx.paths.log_file}")
-        if code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
+        if code == constants.ExitCode.SITE_NOT_WORKING:
+            renderer.hint("  Once you have fixed it, run me again: I check the copy once more.")
+        elif code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
             renderer.hint("  Run me again to pick up where I stopped, or with --fresh to start again from the very beginning.")
     if terminal.detached:
         # The terminal is gone; make sure the final flush cannot fail.

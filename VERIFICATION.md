@@ -208,3 +208,26 @@ the check accepted an address typed in from the first site. Two problems:
 |---|---|---|---|
 | 35 | Same as before, run again on 1.6.8 | `35-full-check-domain-points-here.txt` | Pass. The address 172.30.0.31 is remembered. The hosts line shows `<this server's IP>` because the test machine's host name has no public address (the rule from 1.3.8). |
 | 37 | A second site (src-b.test) whose domain also points here, right after 35 | `37-second-site-other-old-server.txt` | Pass. The remembered 172.30.0.31 is not suggested, because it serves src-a.test. Typing it is refused with "answers with a different WordPress site (src-a.test), not src-b.test", and 172.30.0.32 is accepted. |
+
+## 1.7.0: checking that the copy works
+
+Niko's copy answered with error 500 because of a leftover
+`wp-content/object-cache.php`. The new "check" stage (after the copy is in
+place, before the old site is tidied up) sets aside drop-ins that cannot work
+here, opens the home page and the login page on this server, tries without
+each remaining drop-in if a page is broken, and reports what is still wrong
+(exit 17; the next run checks again). Unit tests: `tests/test_health.py`.
+
+Test setup: `e2e/env/leftover-cache.sh orphan|plugin|fatal|clean` puts
+leftovers on src-a.test that work there and break the copy. The destination's
+web server has no Redis extension, while the command-line PHP that runs
+WP-CLI here does, as on many shared hosts.
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 38a | Before (1.6.8): `object-cache.php` from Redis Object Cache, whose plugin is not on the site and whose Redis server is not on this server | `38-before-leftover-object-cache.txt` | The problem: 1.6.8 stops with "WordPress does not start ... object-cache.php", exit 13, and https://dest.test answers 500. |
+| 38 | Same, 1.7.0 | `38-leftover-object-cache.txt` | Pass. "I set aside the leftover wp-content/object-cache.php (Redis Object Cache), because its plugin is not on the copy." WordPress starts, the check shows home page ✓ and login page ✓, the summary gives the file's new place and the `mv` command to put it back. curl: home page and sample page 200 with the right content. |
+| 39 | A Redis drop-in whose plugin (stand-in `redis-cache`) is installed and active; only the web server's PHP lacks the extension, so WP-CLI starts WordPress but every page answers 500 | `39-object-cache-of-active-plugin.txt` | Pass. The drop-in is kept at first (its plugin is active). The check sees "critical error, HTTP 500", sets the drop-in aside, sees the site work, keeps it aside and says to check the plugin's cache settings. curl: 200. |
+| 40a | A must-use plugin that stops every web page on the copy (no drop-in involved) | `40a-copy-not-working.txt` | Pass. "Your copy does not work yet": home page and login page, critical error (HTTP 500), and "PHP says: Fatal error: Uncaught Error: Call to undefined function wpm_function_from_a_missing_library() in .../wpm-web-only-fatal.php:4" (asked with the token, wp-config.php restored byte for byte). The summary headline is red, exit code 17. |
+| 40b | The plugin removed from the copy, tool run again | `40b-check-again-after-fix.txt` | Pass. "Continue where we left off" goes straight to the check: home page ✓, login page ✓, "It is live now", exit 0. |
+| 1, 6, 9, 20 | Clean copy, keep old site, subfolder, plugins (regression) | `01-clean.txt`, `06-keep.txt`, `09-subfolder.txt`, `20-plugins.txt` | Pass on 1.7.0, each with "Your copy opens without errors: home page ✓, login page ✓". The check took 0.1 s or less. In 01 (no `--server-ip`), the copy is found at the address the domain leads to, proven by the random file. |

@@ -1,0 +1,305 @@
+"""Checking that the copy works, the way a visitor would see it.
+
+Runs after the copy is in place (and after its plugins are installed):
+
+1. A maintenance-mode file left over from an update, and drop-ins that cannot
+   work here (``wp-content/object-cache.php`` and friends whose plugin, cache
+   server or old host is missing), are set aside: moved into this site's
+   private folder, never deleted, so they can be put back.
+2. The home page and the login page are opened on this server, at its own IP
+   address, so this works before the domain points here.
+3. If a page is broken (error 500, PHP fatal error, blank page) the remaining
+   drop-ins are set aside one at a time; one that turns out to be the cause
+   stays aside, the others go back.
+4. Whatever is still wrong is reported plainly, with the PHP error from the
+   site's error log when there is one. The run then ends with exit code 17;
+   running the tool again checks again.
+"""
+
+from __future__ import annotations
+
+import http.client
+import os
+import secrets
+import time
+from pathlib import Path
+
+from wpmigrate.engine import destination as dest
+from wpmigrate.engine import health, pinning
+from wpmigrate.engine.context import Context
+from wpmigrate.engine.errors import DestinationFailed
+from wpmigrate.engine.system import LocalSystem
+
+
+def _plugin_states(ctx: Context, folder: Path) -> dict[str, str] | None:
+    # Imported here: stages_destination is large and imports a lot.
+    from wpmigrate.engine.stages_destination import _plugin_states as states, wp_cli
+
+    try:
+        cli = wp_cli(ctx)
+    except DestinationFailed as error:
+        ctx.log(f"site check: no WP-CLI for the plugin list: {error}")
+        return None
+    return states(cli, folder)
+
+
+def find_copy_ip(ctx: Context, folder: Path, url: str) -> str | None:
+    """An address of this server that serves ``folder`` for ``url``.
+
+    Proven by putting a random file in the folder and reading it back over
+    the web at that address. Tries --server-ip, this server's public address
+    (``dig +short $(hostname)``), its local addresses (some hosts cannot
+    reach their own public address from inside), then where the domain
+    already leads.
+    """
+    candidates: list[str] = []
+    if ctx.options.server_ip:
+        candidates.append(ctx.options.server_ip)
+    remembered = ctx.st.get("site_check_ip")
+    if remembered:
+        candidates.append(remembered)
+    try:
+        candidates += dest.server_ip_candidates(ctx.system)[:4]
+    except OSError:
+        pass
+    candidates += ["127.0.0.1", *pinning.local_addresses(ctx.system)[:4]]
+    # Where the domain leads from here (only for this check, never for the
+    # hosts-file line): the random file proves it is this folder.
+    candidates += pinning.resolve_all(pinning.host_of(url))[:4]
+    old_ip = ctx.st.get("source_ip")
+    seen: list[str] = []
+    for ip in candidates:
+        if not ip or ip in seen or ip == old_ip:
+            continue
+        seen.append(ip)
+        if pinning.folder_serves_address(folder, url, ip, timeout=6):
+            ctx.log(f"site check: {ip} serves {folder}")
+            return ip
+    ctx.log(f"site check: none of {seen} serves {folder}")
+    return None
+
+
+def _set_aside(ctx: Context, path: Path, folder: Path, reason: str) -> dict:
+    store = ctx.p.root / "set-aside" / time.strftime("%Y%m%d-%H%M%S")
+    kept = health.set_aside(path, store)
+    entry = {"file": str(path), "kept": str(kept), "reason": reason, "at": time.time()}
+    items = list(ctx.st.get("set_aside") or [])
+    items.append(entry)
+    ctx.st.set("set_aside", items)
+    ctx.log(f"site check: set aside {path} -> {kept} ({reason})")
+    return entry
+
+
+def _put_back(ctx: Context, entry: dict) -> None:
+    os.replace(entry["kept"], entry["file"])
+    items = [item for item in (ctx.st.get("set_aside") or []) if item.get("kept") != entry["kept"]]
+    ctx.st.set("set_aside", items)
+    ctx.log(f"site check: put back {entry['file']}")
+
+
+def _relative(path: Path, folder: Path) -> str:
+    try:
+        return str(path.relative_to(folder))
+    except ValueError:
+        return str(path)
+
+
+def tidy_leftovers(ctx: Context, folder: Path, wp_content: Path) -> None:
+    """Set aside a leftover maintenance file and drop-ins that cannot work here."""
+    maintenance = folder / ".maintenance"
+    if maintenance.is_file():
+        _set_aside(ctx, maintenance, folder, "the site was copied in the middle of an update, so it would only show a maintenance message")
+        ctx.warn("Your site was copied in the middle of an update, so it would only show \"Briefly unavailable for scheduled maintenance\". I switched maintenance mode off.")
+    if not any((wp_content / name).is_file() for name in health.DROPINS):
+        return
+    states = _plugin_states(ctx, folder)
+    for item in health.audit_dropins(wp_content, states):
+        ctx.log(f"site check: drop-in {item.name}: owner={item.owner or item.owner_label or '?'} backend={item.backend or '-'} orphaned={item.orphaned} {item.reason}")
+        if not item.orphaned:
+            continue
+        _set_aside(ctx, item.path, folder, item.reason)
+        ctx.warn(
+            f"I set aside the leftover {item.describe()}, because {item.reason}. "
+            "A cache file like this is a common cause of error 500 after a move; the site works without it, just without that cache."
+        )
+
+
+def site_content_dir(folder: Path) -> Path:
+    config = folder / "wp-config.php"
+    config_text = config.read_text(encoding="utf-8", errors="replace") if config.is_file() else ""
+    return health.content_dir(folder, config_text)
+
+
+def try_without_dropins(ctx: Context, folder: Path, wp_content: Path, works, reason: str):
+    """Set the drop-ins aside one at a time until ``works()`` says yes.
+
+    Returns (the drop-in that was the cause, what ``works`` returned last).
+    A drop-in that does not help is put back straight away.
+    """
+    result = None
+    for item in health.audit_dropins(wp_content, None):
+        entry = _set_aside(ctx, item.path, folder, reason)
+        good, result = works()
+        if good:
+            return item, result
+        _put_back(ctx, entry)
+    return None, result
+
+
+DEBUG_PAUSES = (0, 3)
+
+
+def ask_php_why(ctx: Context, folder: Path, url: str, ip: str, pages: list[health.PageCheck]) -> list[str]:
+    """The PHP error behind broken pages, shown only to this check.
+
+    For a few seconds wp-config.php switches error display on for requests
+    that carry a random token (visitors see nothing different), the broken
+    pages are opened again with that token, and wp-config.php is restored.
+    """
+    config = folder / "wp-config.php"
+    if not config.is_file():
+        return []
+    original = health.without_debug_block(config.read_text(encoding="utf-8", errors="replace"))
+    token = secrets.token_hex(16)
+    changed = health.with_debug_block(original, token)
+    if changed is None:
+        return []
+    mode = config.stat().st_mode & 0o777
+    found: list[str] = []
+    try:
+        LocalSystem.write_file(config, changed, mode)
+        # PHP's OPcache may keep the old wp-config.php for a couple of
+        # seconds (opcache.revalidate_freq), so ask again after a pause.
+        for pause in DEBUG_PAUSES:
+            time.sleep(pause)
+            for page in pages:
+                try:
+                    _, body, _, _ = health.fetch(url, ip, page.path, headers={health.CHECK_HEADER: token})
+                except (OSError, http.client.HTTPException) as error:
+                    ctx.log(f"site check: asking PHP about {page.path} failed: {error}")
+                    continue
+                for line in health.displayed_errors(body):
+                    if line not in found:
+                        found.append(line)
+            if found:
+                break
+    finally:
+        LocalSystem.write_file(config, original, mode)
+    ctx.log(f"site check: PHP says {found or 'nothing'}")
+    return found
+
+
+def _page_name(page: health.PageCheck) -> str:
+    return {"/": "home page", "/wp-login.php": "login page"}.get(page.path, page.path)
+
+
+def describe_problems(pages: list[health.PageCheck]) -> list[str]:
+    """One line per distinct problem: "The home page and the login page: ..." """
+    groups: dict[str, list[str]] = {}
+    for page in pages:
+        if page.broken:
+            reason = page.problem + (f" (HTTP {page.status})" if page.status and str(page.status) not in page.problem else "")
+            groups.setdefault(reason, []).append(_page_name(page))
+    lines = []
+    for reason, names in groups.items():
+        who = " and the ".join(names)
+        lines.append(f"The {who}: {reason}")
+    return lines
+
+
+def _describe_pages(pages: list[health.PageCheck]) -> str:
+    return "; ".join(page.summary() for page in pages)
+
+
+def _owner_hint(item: health.DropIn) -> str:
+    if item.owner and not item.orphaned:
+        return f" Its plugin ({item.owner_label}) is still installed: check its cache settings, or it may put the file back."
+    return ""
+
+
+def stage_check(ctx: Context) -> None:
+    """Make sure the copy opens without errors; fix leftover drop-ins; report the rest."""
+    state = ctx.st
+    folder = Path(state.get("dest_folder"))
+    url = state.get("new_site_url").rstrip("/")
+    wp_content = site_content_dir(folder)
+
+    tidy_leftovers(ctx, folder, wp_content)
+
+    ctx.info("Opening your copy to make sure it works...")
+    with ctx.timed("checking the copy"):
+        ip = find_copy_ip(ctx, folder, url)
+        if ip is None:
+            state.set("site_check", {"status": "unreached", "at": time.time()})
+            ctx.warn(
+                f"I could not open {url} on this server to look at it (it may not be set up in your hosting panel yet). "
+                "WordPress itself starts fine. Once the domain is set up here, open the home page and the login page in a browser."
+            )
+            return
+        state.set("site_check_ip", ip)
+        started = health.now()
+        pages = health.check_site(url, ip)
+        ctx.log(f"site check at {ip}: {_describe_pages(pages)}")
+
+        if health.site_broken(pages):
+            # Try without each drop-in that is still there, most likely culprit first.
+            first = next(page for page in pages if page.broken)
+            before = first.problem + (f", HTTP {first.status}" if first.status and str(first.status) not in first.problem else "")
+
+            def works():
+                retry = health.check_site(url, ip)
+                ctx.log(f"site check without a drop-in: {_describe_pages(retry)}")
+                return not health.site_broken(retry), retry
+
+            item, retry = try_without_dropins(ctx, folder, wp_content, works, "the site showed an error with it and works without it")
+            if item is not None:
+                pages = retry
+                ctx.warn(f"Your copy showed an error ({before}) because of the leftover {item.describe()}. I set that file aside and the site works now.{_owner_hint(item)}")
+
+    reached = [page for page in pages if page.status]
+    broken = [page for page in pages if page.broken]
+    if not reached:
+        state.set("site_check", {"status": "unreached", "at": time.time(), "pages": [page.summary() for page in pages]})
+        ctx.warn(f"I could not open {url} on this server to look at it ({pages[0].problem}). Open the home page and the login page in a browser to check them.")
+        return
+    if not broken:
+        state.set("site_check", {"status": "ok", "at": time.time(), "pages": [page.summary() for page in pages]})
+        if state.get("new_site_answers") is False:
+            # It answered with an error before the fix; ask its address again.
+            from wpmigrate.engine.stages_destination import check_address
+
+            answered, detail = check_address(ctx, url)
+            state.update({"new_site_answers": answered and detail[5:6] in ("2", "3"), "new_site_answer_detail": detail})
+        notes = [f"{page.path}: {page.problem}" for page in pages if page.problem]
+        ctx.info("Your copy opens without errors: " + ", ".join(f"{'home page' if page.path == '/' else 'login page'} ✓" for page in pages) + ".")
+        for note in notes:
+            ctx.log(f"site check note: {note}")
+        for page in pages:
+            if page.redirect:
+                ctx.warn(f"{url}{page.path} sends visitors on to {page.redirect}. If that is not where the copy should be, check the address in Settings › General.")
+        login = next((page for page in pages if page.path == "/wp-login.php"), None)
+        if login and login.problem and not login.redirect:
+            ctx.info(f"About the login page: {login.problem}.")
+        return
+
+    errors: list[str] = []
+    for line in [page.detail for page in broken if page.detail] + ask_php_why(ctx, folder, url, ip, broken) \
+            + health.recent_fatal_errors(health.error_log_files(folder, wp_content), started):
+        if line not in errors:
+            errors.append(line)
+    problems = describe_problems(pages)
+    state.set("site_check", {
+        "status": "broken", "at": time.time(), "ip": ip,
+        "pages": [page.summary() for page in pages], "problems": problems, "errors": errors[:3],
+    })
+    lines = [f"• {problem}" for problem in problems]
+    for line in errors[:2]:
+        lines.append(f"• PHP says: {line}")
+    if not errors:
+        lines.append("• PHP did not say why. The error log in your hosting panel shows the reason.")
+    ctx.note("Your copy does not work yet. This is what I saw when I opened it:\n" + "\n".join(lines))
+    ctx.warn(
+        "The copy is not working. Common fixes: choose the same PHP version as the old site in your hosting panel, "
+        "or switch off the plugin or theme named in the error (rename its folder in wp-content/plugins or wp-content/themes). "
+        "Then run me again and I will check once more."
+    )

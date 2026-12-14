@@ -81,7 +81,12 @@ extensions (all common on hosting). It runs as your normal hosting user and does
     asks again, because the choice saved then is not about this list.
     Each plugin's result is shown: installed and activated, already there
     (and now active), or not installed, with the command to retry.
-11. Prints a summary of what to check next, and where the time went. It ends
+11. Checks that the copy really works, the way a visitor sees it: it opens
+    the home page and the login page on this server and looks for errors.
+    Leftover cache files that would break the site (such as an
+    `object-cache.php` whose plugin or cache server is not here) are set
+    aside first. See [Checking that the copy works](#checking-that-the-copy-works).
+12. Prints a summary of what to check next, and where the time went. It ends
     with a hosts-file line in yellow, such as
     `203.0.113.10 example.com www.example.com`, so you can see the copy on
     this server before switching DNS. It finds this server's IP address
@@ -247,6 +252,47 @@ download it (`scp ...`). Then it asks:
 in an unattended run (`--non-interactive` stops with the explanation instead
 of asking).
 
+## Checking that the copy works
+
+WordPress loads a few "drop-in" files from `wp-content` on every request,
+before any plugin: `object-cache.php`, `advanced-cache.php` and `db.php`.
+Caching plugins (Redis Object Cache, Object Cache Pro, W3 Total Cache,
+LiteSpeed Cache, WP Rocket, SiteGround Speed Optimizer and others) and some
+managed hosts write them. When one is copied to a server where its plugin or
+its cache server (Redis, Memcached) is missing, every page answers with error
+500, often while WP-CLI still works. So, after the files are in place:
+
+1. **Leftovers are set aside before WordPress is started.** A drop-in is set
+   aside when its plugin is not on the copy or is switched off, when it loads
+   code from a plugin folder that is not there, or when it came from the old
+   host (WP Engine, Kinsta, Pressable, GoDaddy and similar). A `.maintenance`
+   file left by an update that was running during the copy is set aside too.
+   If WordPress still does not start, the remaining drop-ins are tried one at
+   a time.
+2. **The home page and the login page are opened** on this server, at its own
+   address (proven by reading back a random file put in the site's folder), so
+   this also works before the domain's DNS points here. Certificates are not
+   checked for this. A server error (5xx), a PHP fatal or parse error, "Error
+   establishing a database connection", maintenance mode, or a blank page
+   counts as broken. A login page that a security plugin has hidden is fine.
+3. **If a page is broken**, the drop-ins that are still there are set aside
+   one at a time; the one that fixes the site stays aside and the others go
+   back. If its plugin is still active, the tool says to check its cache
+   settings, because the plugin may write the file again.
+4. **If the copy is still broken**, the tool asks PHP why: for a few seconds
+   `wp-config.php` shows errors only to requests that carry a random token
+   (visitors see the normal page), the broken pages are opened again, and
+   `wp-config.php` is put back exactly as it was. It also reads new fatal
+   errors from the usual error log files (`error_log`, `php_errorlog`,
+   `wp-content/debug.log`). The error is shown with the next steps, the
+   summary says "Your site has been copied, but it does not work yet", and the
+   run ends with exit code 17. Fix the problem and run the tool again: it
+   continues the same attempt and only checks again.
+
+Nothing is deleted: set-aside files are moved to
+`~/.wpmigrate/sites/<site>/set-aside/`, and the summary gives the `mv` command
+that puts each one back.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -260,6 +306,7 @@ of asking).
 | 14 | Cancelled (Ctrl+C or a "cancel" answer) |
 | 15 | This server is missing something (Python or PHP version, a PHP extension, Reprint) |
 | 16 | Another run for the same site is still going |
+| 17 | The copy is in place but does not open without errors (see the summary; run again to check again) |
 
 ## Where things are kept
 

@@ -39,6 +39,7 @@ PHASES = {
     "download": "Copying your site",
     "destination": "Setting up its new home",
     "deploy": "Putting everything in place",
+    "check": "Putting everything in place",
     "cleanup_source": "Finishing up",
     "summary": "Finishing up",
 }
@@ -396,7 +397,10 @@ class Renderer:
         t, s = self.t, self.t.symbols
         t.write("")
         took = format_duration(time.monotonic() - self.started)
-        t.write("  " + self._mark("ok") + " " + t.style(event.message, "bold", "green") + t.style(f"  ({took})", "dim"))
+        if event.details.get("site_problem"):
+            t.write("  " + self._mark("fail") + " " + t.style(event.message, "bold", "red") + t.style(f"  ({took})", "dim"))
+        else:
+            t.write("  " + self._mark("ok") + " " + t.style(event.message, "bold", "green") + t.style(f"  ({took})", "dim"))
         t.write("")
         for item in (event.action_required or "").splitlines():
             item = item[2:] if item.startswith("- ") else item

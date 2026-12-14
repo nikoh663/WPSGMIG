@@ -1,0 +1,50 @@
+
+  ╭─────────────────────────────────────────────────╮
+  │  wpmigrate 1.7.0                                │
+  │  Let's move your WordPress site to this server  │
+  ╰─────────────────────────────────────────────────╯
+  Just answer a few questions and I'll do the rest. You can stop any time with
+  Ctrl+C; run me again and I pick up where I left off.
+
+ ◆ First, a few questions
+
+  ? You started copying https://src-a.test from this folder earlier, and it
+    did not finish. What would you like to do?
+    1. Continue where we left off.  (default)
+    2. Start again from the very beginning, and forget everything from the
+       earlier attempt.
+    3. Copy a different site.
+  › Type a number [1]: 
+  ✓ Welcome back. Picking up the copy of https://src-a.test where it stopped.
+
+ ◆ Putting everything in place
+  ✓ Your copy opens without errors: home page ✓, login page ✓.
+
+ ◆ Finishing up
+  ✓ Cleaned up the temporary download and sign-in files.
+  ✓ Removed the working files.
+
+  ✓ All done! Your site has been copied.  (1s)
+
+  • Your copy lives in /home/wpuser/www/dest.test/public_html and uses the
+    address https://dest.test.
+  • Its database is site_new on 172.30.0.12.
+  • It is live now. Open it: https://dest.test
+  • I opened it on this server: the home page and the login page work.
+  • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
+    your original site.
+  • Have a look around: the home page, a few posts and pages, images, the
+    admin login, contact forms, and any shop checkout.
+  • Good to know: the copy is a real, working site. It can send e-mails (to
+    customers too), take payments and run scheduled tasks. Switch off anything
+    that must not happen twice.
+  • No plugins were installed on the copy (none were chosen).
+  • Where the time went: copying the files 8s.
+  • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
+
+  To see the copy before you switch DNS, add this line to the hosts file on
+  your computer:
+
+      172.30.0.20 dest.test www.dest.test
+
+[drive] exit code: 0
