@@ -314,6 +314,39 @@ Nothing is deleted: set-aside files are moved to
 `~/.wpmigrate/sites/<site>/set-aside/`, and the summary gives the `mv` command
 that puts each one back.
 
+## Signing in when the login has a CAPTCHA or two-step login
+
+Some sites protect their login page with a CAPTCHA, a two-step code or a
+security plugin. The tool will never try to solve or get around those. Instead
+it lets you sign in the normal way in your own browser and hand that sign-in
+over, which takes about a minute:
+
+1. Open your original site's wp-admin in your browser and sign in as usual.
+2. Press F12 (Cmd+Option+I on a Mac) and choose the Network tab.
+3. Reload the page, right-click the first request and choose
+   **Copy → Copy as cURL** (bash, cmd and PowerShell all work).
+4. Paste it into the tool when it asks. Nothing is shown while you paste.
+
+From that paste the tool keeps only the site's cookies (tracking cookies are
+dropped) and your browser's name, checks that the sign-in is an administrator
+of the right site, and then carries on by itself: it installs, activates and
+authorizes the helper plugin just as it does after a normal login.
+
+How it is kept safe:
+
+- The sign-in is used only for your original site. It is kept in the private
+  cookie file of this copy (mode 0600), never in `state.json` or the log.
+- When the copy is finished, the tool signs out of your original site.
+  WordPress then forgets the session, so the pasted sign-in stops working
+  (your browser is signed out there too). The cookie file is deleted.
+- A paste copied from another site is refused.
+
+If the whole site sits behind a bot check (Cloudflare's or the host's own),
+those clearances are tied to your own internet connection, so this server
+cannot use them. Pressing Enter without pasting, or three pastes that do not
+work, takes you to the step-by-step instructions for doing it by hand, as
+before.
+
 ## Exit codes
 
 | Code | Meaning |

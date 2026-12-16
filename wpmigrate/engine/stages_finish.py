@@ -11,8 +11,8 @@ from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import MigrationError, SourceStepFailed
 from wpmigrate.engine.events import Status
 from wpmigrate.engine.prompts import ConfirmQuestion, NoAnswerAvailable
-from wpmigrate.engine.source import WrongPassword
-from wpmigrate.engine.stages_source import admin_password, source_site
+from wpmigrate.engine.source import SourceSite
+from wpmigrate.engine.stages_source import ensure_signed_in, source_site
 from wpmigrate.engine.system import LocalSystem
 
 
@@ -32,6 +32,27 @@ def _manual_cleanup_steps(ctx: Context, reason: str) -> None:
     state.set("source_cleanup", "manual")
 
 
+def sign_out(ctx: Context, site: SourceSite) -> None:
+    """Log the tool's session out of the source, so that sign-in stops working.
+
+    WordPress then forgets the session, which matters most for a sign-in
+    pasted from the browser (that browser is signed out there too).
+    """
+    from_browser = ctx.st.get("signed_in_with") == "browser"
+    try:
+        signed_out = site.logout()
+    except (SourceStepFailed, MigrationError, OSError) as error:
+        ctx.log(f"sign-out failed: {error}")
+        signed_out = False
+    site.client.clear_cookies()
+    if from_browser and signed_out:
+        ctx.info("Signed out of your original site, so the browser sign-in you pasted no longer works (that browser is signed out there too).")
+    elif from_browser:
+        ctx.note("I could not sign out of your original site. The browser sign-in you pasted stays valid until it expires (at most 14 days), or until you click Log Out in that browser.")
+    if from_browser:
+        ctx.st.update({"signed_in_with": None, "browser_user_agent": None})
+
+
 def stage_cleanup_source(ctx: Context) -> None:
     """Remove this server's access and the helper plugin from the source.
 
@@ -48,16 +69,11 @@ def stage_cleanup_source(ctx: Context) -> None:
     if not agree:
         ctx.note("Your original site was left as it is. You can remove this server's access later under Tools → Reprint Server on your original site.")
         state.set("source_cleanup", "skipped")
+        sign_out(ctx, source_site(ctx))
         return
     site = source_site(ctx)
     try:
-        site.discover()
-        if not site.is_logged_in():
-            try:
-                site.login(state.get("admin_user"), admin_password(ctx))
-            except WrongPassword:
-                ctx.secrets.admin_password = None
-                site.login(state.get("admin_user"), admin_password(ctx))
+        ensure_signed_in(ctx, site)
         if state.get("auth_scheme") == "connection-token":
             site.clear_connection_token()
             ctx.info("Cleared the connection token on your original site.")
@@ -79,7 +95,7 @@ def stage_cleanup_source(ctx: Context) -> None:
         else:
             ctx.info("The helper plugin was already gone from your original site.")
         state.set("source_cleanup", "done")
-        site.client.clear_cookies()
+        sign_out(ctx, site)
     except (SourceStepFailed, MigrationError, NoAnswerAvailable) as error:
         _manual_cleanup_steps(ctx, getattr(error, "reason", None) or getattr(error, "what", None) or str(error))
 

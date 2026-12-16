@@ -4,7 +4,7 @@ Usage: python3 drive.py SCRIPT.json
 
 The script is a JSON object:
   {"cwd": "...", "argv": [...], "env": {...},
-   "steps": [{"expect": "regex", "send": "text\n"}, {"expect": "regex", "kill": "INT"}, ...],
+   "steps": [{"expect": "regex", "send": "text\n"}, {"expect": "regex", "send_file": "/path"}, {"expect": "regex", "kill": "INT"}, ...],
    "timeout": 900}
 
 Everything the tool prints is copied to stdout, so the transcript shows the
@@ -118,6 +118,13 @@ def main() -> int:
             if "send" in step:
                 time.sleep(0.3)
                 os.write(fd, step["send"].format(**captured).encode())
+            if "send_file" in step:
+                # Test harness only: paste a file's text (for example a request
+                # copied from the browser), as a terminal paste with CR line ends.
+                time.sleep(0.3)
+                pasted = open(step["send_file"], encoding="utf-8").read().replace("\n", "\r")
+                print(f"\n[drive] pasting {step['send_file']} ({len(pasted)} characters)", flush=True)
+                os.write(fd, pasted.encode())
             if "kill" in step:
                 time.sleep(float(step.get("delay", 0)))
                 signame = step["kill"]

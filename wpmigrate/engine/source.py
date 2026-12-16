@@ -5,13 +5,16 @@ from __future__ import annotations
 import re
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from wpmigrate import constants
 from wpmigrate.engine import wpparse
 from wpmigrate.engine.errors import LoginFailed, MigrationError, SourceStepFailed
 from wpmigrate.engine.http import HttpClient, Response
 from wpmigrate.engine.wpparse import Classification, PageKind
+
+if TYPE_CHECKING:
+    from wpmigrate.engine.browser_session import BrowserSession
 
 
 def normalize_site_url(text: str) -> str:
@@ -80,6 +83,10 @@ class WrongPassword(LoginFailed):
     """Username or password was not accepted."""
 
 
+class BrowserSessionRejected(LoginFailed):
+    """The pasted browser sign-in could not be used."""
+
+
 class NotAdministrator(SourceStepFailed):
     """The account can log in but cannot manage plugins or settings."""
 
@@ -100,10 +107,10 @@ class SourceSite:
 
     def _challenge_error(self, classification: Classification) -> SourceStepFailed:
         what, next_step = LOGIN_MESSAGES.get(classification.kind, LOGIN_MESSAGES[PageKind.UNKNOWN])
-        return SourceStepFailed(
-            what.format(detail=classification.detail, url=self.login_url) + " " + next_step,
-            code=classification.kind,
-        )
+        what = what.format(detail=classification.detail, url=self.login_url)
+        error = SourceStepFailed(what + " " + next_step, code=classification.kind)
+        error.what = what  # type: ignore[attr-defined]
+        return error
 
     def _check(self, response: Response) -> Response:
         problem = wpparse.classify_challenge(response.status, response.headers, response.text)
@@ -135,8 +142,8 @@ class SourceSite:
         if match:
             self.rest_root = match.group(1).replace("&#038;", "&").replace("&amp;", "&")
 
-    def login(self, username: str, password: str) -> None:
-        """Log in through wp-login.php. Raises on every distinct failure."""
+    def check_login_page(self) -> Response:
+        """Open wp-login.php and raise if it cannot be used by a program (CAPTCHA, bot check, missing)."""
         self.client.set_cookie(urllib.parse.urlsplit(self.site_url).hostname or "", "wordpress_test_cookie", "WP%20Cookie%20check")
         page = self.client.get(self.login_url)
         problem = wpparse.classify_challenge(page.status, page.headers, page.text)
@@ -147,6 +154,11 @@ class SourceSite:
         login_problem = wpparse.login_page_problems(page.text)
         if login_problem:
             raise self._challenge_error(login_problem)
+        return page
+
+    def login(self, username: str, password: str) -> None:
+        """Log in through wp-login.php. Raises on every distinct failure."""
+        page = self.check_login_page()
         form = wpparse.find_form(page.text, id_="loginform") or wpparse.find_form(page.text, with_field="pwd")
         assert form is not None
         fields = [(name, value) for name, value in form.fields if name not in ("log", "pwd", "redirect_to", "testcookie", "rememberme")]
@@ -173,6 +185,49 @@ class SourceSite:
             return False
         response = self.client.get(self.admin_url, follow_redirects=False)
         return response.status == 200 and "wp-login.php" not in response.header("location")
+
+    def use_browser_session(self, session: "BrowserSession") -> None:
+        """Sign in with cookies the person copied from their own browser."""
+        host = (urllib.parse.urlsplit(self.site_url).hostname or "").lower()
+        if session.host and session.host.removeprefix("www.") != host.removeprefix("www."):
+            raise BrowserSessionRejected(
+                f"That was copied from {session.host}, not from {host}.",
+                f"Copy it from a page of {host} (any wp-admin page), and paste it again.",
+                code="BROWSER_SESSION_OTHER_SITE",
+            )
+        self.client.clear_cookies()
+        for name, value in session.cookies:
+            self.client.set_cookie(host, name, value)
+        if session.user_agent:
+            self.client.user_agent = session.user_agent
+        response = self.client.get(self.admin_url, follow_redirects=False)
+        problem = wpparse.classify_challenge(response.status, response.headers, response.text)
+        if problem:
+            self.client.clear_cookies()
+            raise self._challenge_error(problem)
+        if not (response.status == 200 and "wp-login.php" not in response.header("location")):
+            self.client.clear_cookies()
+            raise BrowserSessionRejected(
+                "Your original site did not accept that sign-in.",
+                "Make sure you are still signed in in the browser (open wp-admin there first), then copy the request again.",
+                code="BROWSER_SESSION_REJECTED",
+            )
+        self.client.save_cookies()
+
+    def logout(self) -> bool:
+        """Log this session out, so WordPress forgets it (also a pasted browser one). Returns whether it worked."""
+        if not self.client.has_cookie("wordpress_logged_in_"):
+            return False
+        page = self.client.get(self.admin_url, referer=self.admin_url)
+        if page.status != 200 or "wp-login.php" in page.url:
+            return False
+        link = wpparse.find_link(page.text, r"wp-login\.php\?action=logout(&|&amp;|&#038;)_wpnonce=")
+        if not link:
+            return False
+        result = self.client.get(urllib.parse.urljoin(page.url, link), referer=page.url, follow_redirects=False)
+        ok = result.status in (200, 302, 303) and not self.is_logged_in()
+        self.client.clear_cookies()
+        return ok
 
     def _admin_page(self, path: str) -> Response:
         response = self._check(self.client.get(self.admin_url + path, referer=self.admin_url))
