@@ -14,7 +14,7 @@ $DB -e "CREATE USER IF NOT EXISTS 'site_new'@'%' IDENTIFIED BY 'New-Db-Pass-1'; 
         CREATE USER IF NOT EXISTS 'site_old'@'%' IDENTIFIED BY 'Old-Db-Pass-2'; GRANT ALL ON site_old.* TO 'site_old'@'%';
         GRANT ALL ON site_two.* TO 'site_new'@'%'; FLUSH PRIVILEGES;"
 for s in a b c; do
-  docker exec -u www-data wpm-src-$s sh -c 'wp plugin delete reprint >/dev/null 2>&1; wp option delete reprint_server_public_keys >/dev/null 2>&1; wp option delete reprint_server_connection_token >/dev/null 2>&1; true'
+  docker exec -u www-data wpm-src-$s sh -c 'wp plugin delete reprint >/dev/null 2>&1; wp option delete reprint_server_public_keys >/dev/null 2>&1; wp option delete reprint_server_connection_token >/dev/null 2>&1; true' 2>/dev/null || true
 done
 if [ "${1:-}" = "old-site" ] || [ "${1:-}" = "old-site-sub" ]; then
   SUB=""; [ "${1:-}" = "old-site-sub" ] && SUB="/new"

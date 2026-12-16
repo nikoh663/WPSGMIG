@@ -63,6 +63,7 @@ class ExitCode:
     CANCELLED = 14
     REQUIREMENTS_FAILED = 15
     ALREADY_RUNNING = 16
+    SITE_NOT_WORKING = 17
 
 # Plugins installed and activated on every copy once it works, unless
 # --install-plugins (or WPMIGRATE_INSTALL_PLUGINS) gives another list or "none".

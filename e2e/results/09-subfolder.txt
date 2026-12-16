@@ -1,6 +1,6 @@
 
   ╭─────────────────────────────────────────────────╮
-  │  wpmigrate 1.4.0                                │
+  │  wpmigrate 1.7.0                                │
   │  Let's move your WordPress site to this server  │
   ╰─────────────────────────────────────────────────╯
   Just answer a few questions and I'll do the rest. You can stop any time with
@@ -36,7 +36,7 @@
 
  ◆ Copying your site
   ✓ Found WordPress 7.2 running on PHP 8.2.36.
-  ✓ Your site is about 223.7 MB in total: 223.4 MB of files (4,188 files) and
+  ✓ Your site is about 223.8 MB in total: 223.4 MB of files (4,190 files) and
     336.0 KB of database (13 tables).
 
   Where the space goes:
@@ -64,8 +64,8 @@
   › Type a number [1]: 
   ✓ Leaving out 34.3 MB of leftover backups. Nothing is deleted on your
     original site.
-  ✓ Copying files  189 MB · 4,184 files · 9s
-  ✓ The database is copied over (176.5 KB).
+  ✓ Copying files  189 MB · 4,186 files · 6s
+  ✓ The database is copied over (185.5 KB).
 
  ◆ Setting up its new home
 
@@ -100,12 +100,6 @@
     will be replaced.
   › [y/N] y
 
-  ? Which plugins should I install and activate on the copy once it works?
-    Their names from the WordPress plugin directory, separated by commas, for
-    example akismet,wordfence. Type none for none.
-    Press Enter for none
-  › none
-
  ◆ Putting everything in place
   ✓ The database file fits this server as it is.
   ✓ Importing the database  0.2 MB · 44 queries · 0s
@@ -114,6 +108,11 @@
   ✓ Adjusted .htaccess so links work under /blog.
   ✓ WordPress starts up fine in its new home.
   ✓ The copy is live at https://dest.test/blog.
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
 
  ◆ Finishing up
 
@@ -131,6 +130,7 @@
     the address https://dest.test/blog.
   • Its database is site_new on 172.30.0.12.
   • It is live now. Open it: https://dest.test/blog
+  • I opened it on this server: the home page and the login page work.
   • Leftover backups were not copied (4 file(s), 34.3 MB). They are still on
     your original site.
   • Have a look around: the home page, a few posts and pages, images, the
@@ -139,7 +139,7 @@
     customers too), take payments and run scheduled tasks. Switch off anything
     that must not happen twice.
   • No plugins were installed on the copy (none were chosen).
-  • Where the time went: copying the files 11s.
+  • Where the time went: copying the files 8s.
   • The log of this copy is kept in /home/wpuser/.wpmigrate/sites/src-a.test.
 
   I could not work out this server's IP address. Run dig +short $(hostname)
