@@ -23,10 +23,12 @@ import re
 import ssl
 import time
 import urllib.parse
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from wpmigrate import constants
 from wpmigrate.engine.pinning import name_variants, pinned_create_connection
 
 # Drop-ins that WordPress loads on every request, in the order they are tried
@@ -224,12 +226,67 @@ class PageCheck:
     broken: bool = False  # a real failure (5xx, fatal error, blank page)
     problem: str = ""  # plain-language reason when not ok
     detail: str = ""  # the first error line seen in the page, if any
+    # What sort of failure, because each needs another remedy: "php" (error or
+    # blank page), "missing" (404), "denied" (other 4xx), "loop" (redirects in
+    # a circle), "silent" (no answer), "empty" (blank next to the original),
+    # "elsewhere" (sends visitors back to the original).
+    kind: str = ""
     redirect: str = ""
     body: str = field(default="", repr=False)  # kept for comparing with the original
+
+    @property
+    def by_wordpress(self) -> bool:
+        """Whether WordPress made this answer (and not the web server by itself)."""
+        return looks_like_wordpress(self.body)
+
+    def fail(self, kind: str, problem: str) -> None:
+        self.ok, self.broken, self.kind, self.problem = False, True, kind, problem
+
+    def accept(self, note: str) -> None:
+        """Not a fault of the copy after all; ``note`` says why."""
+        self.ok, self.broken, self.kind, self.problem = True, False, "", note
 
     def summary(self) -> str:
         shown = f"HTTP {self.status}" if self.status else "no answer"
         return f"{self.path} → {shown}" + (f" ({self.problem})" if self.problem else "")
+
+
+def looks_like_wordpress(body: str) -> bool:
+    return bool(re.search(r"wp-content|wp-includes|wp-json|wp-die-message|\"code\":\"rest_", body))
+
+
+# Pages that a firewall or bot check shows instead of the site.
+_CHALLENGE = re.compile(
+    r"_cf_chl_opt|/\.well-known/(?:sg)?captcha|sgcaptcha|<title>\s*(?:Just a moment|Attention Required! \| Cloudflare|Robot Challenge Screen|One moment, please)", re.I,
+)
+
+
+def is_challenge(status: int, body: str) -> bool:
+    """Whether a firewall or bot check answered, which says nothing about the site itself."""
+    return status in (202, 429) or bool(_CHALLENGE.search(body[:20_000]))
+
+
+class RedirectLoop(http.client.HTTPException):
+    """The site keeps sending the visitor on without ever showing a page."""
+
+    def __init__(self, status: int, url: str) -> None:
+        super().__init__(f"redirects in a circle at {url}")
+        self.status = status
+        self.url = url
+
+
+# Larger than any normal page: cutting a page short would falsify the comparison.
+MAX_PAGE_BYTES = 8_000_000
+
+
+def _decoded(data: bytes, encoding: str) -> str:
+    """Some servers compress although it was not asked for."""
+    if encoding.lower() in ("gzip", "x-gzip", "deflate"):
+        try:
+            data = zlib.decompressobj(zlib.MAX_WBITS | 32).decompress(data)
+        except zlib.error:
+            pass
+    return data.decode("utf-8", "replace")
 
 
 def page_problem(status: int, body: str, *, expect_login: bool = False) -> tuple[bool, str, str]:
@@ -258,18 +315,21 @@ def _error_line(body: str, start: int) -> str:
     return text[:240]
 
 
-def fetch(url: str, ip: str | None, path: str, *, timeout: float = 20.0, max_redirects: int = 5, headers: Mapping[str, str] | None = None) -> tuple[int, str, str, str]:
+def fetch(url: str, ip: str | None, path: str, *, timeout: float = 20.0, max_redirects: int = 8, headers: Mapping[str, str] | None = None) -> tuple[int, str, str, str]:
     """(status, body, final url, last off-site redirect) for ``path`` of the site at ``url``.
 
     The request goes to ``ip`` when one is given, keeping the domain for the
     Host header and TLS SNI. Certificates are not checked: the copy is on
     this server and often has no certificate for its domain yet. Redirects
-    within the site's own names are followed, still at ``ip``.
+    within the site's own names are followed, still at ``ip`` and with the
+    cookies set on the way, like a browser; RedirectLoop when they never end.
     """
     parts = urllib.parse.urlsplit(url)
     names = name_variants((parts.hostname or "").lower())
     current = urllib.parse.urlunsplit((parts.scheme, parts.netloc, (parts.path or "").rstrip("/") + path, "", ""))
     status, body = 0, ""
+    cookies: dict[str, str] = {}
+    seen: set[tuple] = set()
     for _ in range(max_redirects + 1):
         target = urllib.parse.urlsplit(current)
         host = (target.hostname or "").lower()
@@ -288,31 +348,44 @@ def fetch(url: str, ip: str | None, path: str, *, timeout: float = 20.0, max_red
             if target.query:
                 request_path += "?" + target.query
             connection.request("GET", request_path, headers={
-                "Host": target.netloc, "User-Agent": "Mozilla/5.0 (wpmigrate site check)",
-                "Accept": "text/html,*/*", "Cache-Control": "no-cache", **(headers or {}),
+                # A browser's name: security plugins turn unknown programs away.
+                "Host": target.netloc, "User-Agent": constants.USER_AGENT,
+                "Accept": "text/html,*/*", "Cache-Control": "no-cache",
+                **({"Cookie": "; ".join(f"{name}={value}" for name, value in cookies.items())} if cookies else {}),
+                **(headers or {}),
             })
             response = connection.getresponse()
             status = response.status
-            body = response.read(500_000).decode("utf-8", "replace")
+            body = _decoded(response.read(MAX_PAGE_BYTES), response.getheader("Content-Encoding") or "")
             location = response.getheader("Location") or ""
+            for line in response.headers.get_all("Set-Cookie") or []:
+                name, _, value = line.split(";", 1)[0].partition("=")
+                cookies[name.strip()] = value.strip()
         finally:
             connection.close()
         if 300 <= status < 400 and location:
             following = urllib.parse.urljoin(current, location)
             if (urllib.parse.urlsplit(following).hostname or "").lower() not in names:
                 return status, body, current, following
-            if following == current:
-                break
-            current = following
+            # The same address with the same cookies gives the same answer again.
+            step = (current, tuple(sorted(cookies)))
+            if step in seen:
+                raise RedirectLoop(status, current)
+            seen.add(step)
+            current = urllib.parse.urldefrag(following).url
             continue
-        break
-    return status, body, current, ""
+        return status, body, current, ""
+    raise RedirectLoop(status, current)
 
 
 def check_page(url: str, ip: str | None, path: str, *, expect_login: bool = False, timeout: float = 20.0) -> PageCheck:
     page = PageCheck(path, url.rstrip("/") + path)
     try:
         status, body, final, away = fetch(url, ip, path, timeout=timeout)
+    except RedirectLoop as error:
+        page.status, page.url = error.status, error.url
+        page.fail("loop", "it sends visitors round in a circle (too many redirects)")
+        return page
     except ssl.SSLError as error:
         page.problem = f"a secure connection could not be made ({error.reason or error})"
         return page
@@ -327,6 +400,9 @@ def check_page(url: str, ip: str | None, path: str, *, expect_login: bool = Fals
         return page
     page.broken, page.problem, page.detail = page_problem(status, body, expect_login=expect_login)
     page.ok = not page.broken
+    if page.broken:
+        plain = page.problem.startswith("the server answered with error 4")
+        page.kind = ("missing" if status in (404, 410) else "denied") if plain else "php"
     return page
 
 
@@ -508,7 +584,9 @@ def compare_pages(path: str, original: str, copy: str, old_url: str, new_url: st
     elif text_share is not None and text_share < 1 - TOLERANCE:
         different.append(f"{1 - text_share:.0%} less text than the original")
     if byte_share is not None and byte_share < BROKEN_BELOW:
-        broken.append(f"the page is {byte_share:.0%} of the original's size ({c_bytes:,} bytes against {o_bytes:,})")
+        # With the text all there, a smaller page usually only means that the
+        # original has styles written into the page by an optimisation plugin.
+        (broken if text_share is None or broken else different).append(f"the page is {byte_share:.0%} of the original's size ({c_bytes:,} bytes against {o_bytes:,})")
     notices = [m.group(0) for m in _PHP_NOTICES.finditer(c_text)] if not _PHP_NOTICES.search(o_text) else []
     if notices:
         different.append("PHP warnings are printed on the page: " + re.sub(r"\s+", " ", notices[0])[:160])

@@ -149,9 +149,9 @@ def stage_summary(ctx: Context) -> None:
     if check.get("status") == "broken":
         why = "; ".join(problem[0].lower() + problem[1:] for problem in check.get("problems") or check.get("pages") or [])
         error = (check.get("errors") or [""])[0]
-        lines.insert(0, f"Good to know: the copy does not work yet. {why[0].upper() + why[1:]}." + (f" PHP says: {error}" if error else "") + " Fix that (often the PHP version in your hosting panel, or one plugin), then run me again and I will check once more.")
+        lines.insert(0, f"Good to know: the copy does not work yet. {why[0].upper() + why[1:]}." + (f" PHP says: {error}" if error else "") + f" {check.get('advice') or 'Fix that (often the PHP version in your hosting panel, or one plugin).'} Then run me again and I will check once more.")
     elif check.get("status") == "ok":
-        lines.append("I opened it on this server: the home page and the login page work.")
+        lines.append(f"I opened it on this server: {check.get('opened') or len(check.get('pages') or [])} page(s) opened without errors, the home page among them.")
     elif check.get("status") == "unreached":
         lines.append("Good to know: I could not open it on this server to check it. Once the domain is set up here, open the home page and the login page in a browser.")
     for item in state.get("set_aside") or []:

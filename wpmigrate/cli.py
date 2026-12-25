@@ -272,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--file-layout", choices=("move", "copy"), help="move the downloaded files into the folder (default, fast) or copy them (needs twice the space)")
     add("--non-interactive", action="store_true", help="never ask; stop if an answer is missing")
     add("--resume", choices=("yes", "no"), help="continue an unfinished copy started from this folder (yes), or copy a different site (no)")
+    add("--check", action="store_true", help="only check a copy that is already in place (in the current folder or --folder), and add WordPress's rules to its .htaccess when they are missing")
     add("--fresh", action="store_true", help="start again from the very beginning and forget everything from an earlier, unfinished attempt (answers, progress, download)")
     return parser
 
@@ -405,11 +406,17 @@ def main(argv: list[str] | None = None) -> int:
         ctx.log("terminal disconnected; continuing without questions")
 
     signal.signal(signal.SIGHUP, on_hangup)
-    renderer.banner(f"wpmigrate {__version__}", "Let's move your WordPress site to this server")
-    renderer.hint("Just answer a few questions and I'll do the rest. You can stop any time with Ctrl+C; run me again and I pick up where I left off.")
+    renderer.banner(f"wpmigrate {__version__}", "Let's check your copied site" if args.check else "Let's move your WordPress site to this server")
+    if not args.check:
+        renderer.hint("Just answer a few questions and I'll do the rest. You can stop any time with Ctrl+C; run me again and I pick up where I left off.")
     engine = Engine(ctx, tool_location=tool_location())
     try:
-        code = engine.run()
+        if args.check:
+            from wpmigrate.engine.check_only import run_check
+
+            code = run_check(ctx, Path(os.path.expanduser(args.folder)) if args.folder else Path.cwd())
+        else:
+            code = engine.run()
     except KeyboardInterrupt:
         renderer.end_live()
         system.stop_children()
@@ -422,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
         renderer.hint(f"  A detailed log is in {ctx.paths.log_file}")
         if code == constants.ExitCode.SITE_NOT_WORKING:
             renderer.hint("  Once you have fixed it, run me again: I check the copy once more.")
-        elif code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
+        elif not args.check and code not in (constants.ExitCode.CANCELLED, constants.ExitCode.ALREADY_RUNNING):
             renderer.hint("  Run me again to pick up where I stopped, or with --fresh to start again from the very beginning.")
     if terminal.detached:
         # The terminal is gone; make sure the final flush cannot fail.

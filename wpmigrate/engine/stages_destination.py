@@ -13,7 +13,7 @@ from pathlib import Path
 from wpmigrate import constants
 from wpmigrate.engine import dbimport
 from wpmigrate.engine import destination as dest
-from wpmigrate.engine import wpconfig
+from wpmigrate.engine import rewrite, wpconfig
 from wpmigrate.engine.context import Context
 from wpmigrate.engine.errors import Cancelled, DestinationFailed
 from wpmigrate.engine.http import HttpClient
@@ -276,12 +276,10 @@ def keep_existing_site(ctx: Context, folder: Path) -> None:
         ctx.info(f"Moved the existing site to {target}.")
 
     # The old site now sits at the top of its subdomain, wherever it was before.
-    old_htaccess = target / ".htaccess"
-    if old_htaccess.is_file():
-        text = old_htaccess.read_text(encoding="utf-8", errors="replace")
-        fixed = dest.set_rewrite_base(text, "/")
-        if fixed != text:
-            LocalSystem.write_file(old_htaccess, fixed, 0o644)
+    try:
+        rewrite.ensure_rules(target, old_url)
+    except OSError as error:
+        ctx.warn(f"I could not update .htaccess in {target} ({error}), so pages other than the home page of the old site may not open.")
 
     cli = wp_cli(ctx)
     old_address = state.get("existing_site_url") or ""
@@ -712,6 +710,12 @@ def _place_files(ctx: Context, runner: ReprintRunner, folder: Path) -> None:
                     continue
                 if target.is_file() and target_dir == folder and name in kept_names:
                     ctx.log(f"kept the existing {name}; the copy's {name} was not placed")
+                    if name == ".htaccess":
+                        # Its own rules stay; WordPress's are added to it below. The
+                        # original's file can hold redirects the person needs.
+                        kept = ctx.p.root / "htaccess-from-original.txt"
+                        LocalSystem.write_private_file(kept, source.read_text(encoding="utf-8", errors="replace"))
+                        ctx.warn(f"This folder already had an .htaccess file and it stays, as you chose. If your original site had redirects or other rules of its own in .htaccess, copy them over from {kept}.")
                     continue
                 if target.exists() or target.is_symlink():
                     raise DestinationFailed(f"{target} already exists, so the copied {name} cannot be put there.", "Move that file away and run the tool again.")
@@ -784,17 +788,26 @@ def _destination_php_version(ctx: Context, folder: Path) -> tuple[str | None, st
     return state.get("php_version"), "the command-line PHP on this server (the website may use a different version; check your hosting panel)"
 
 
-def _fix_rewrite_rules(ctx: Context, folder: Path) -> None:
-    """Make the copied .htaccess rules match the new address's path (for example /blog/)."""
-    htaccess = folder / ".htaccess"
-    if not htaccess.is_file():
-        return
-    path = urllib.parse.urlsplit(ctx.st.get("new_site_url")).path or "/"
-    text = htaccess.read_text(encoding="utf-8", errors="replace")
-    fixed = dest.set_rewrite_base(text, path)
-    if fixed != text:
-        LocalSystem.write_file(htaccess, fixed, 0o644)
-        ctx.info(f"Adjusted .htaccess so links work under {path}.")
+def ensure_rewrite_rules(ctx: Context, folder: Path) -> str:
+    """Make sure .htaccess has WordPress's rules, for the new address's path (for example /blog/).
+
+    Returns what was done (see :func:`rewrite.ensure_rules`), or ``"failed"``.
+    """
+    new_url = ctx.st.get("new_site_url")
+    try:
+        done = rewrite.ensure_rules(folder, new_url)
+    except OSError as error:
+        ctx.warn(f"I could not write {folder / '.htaccess'} ({error}). Without WordPress's rules in it only the home page opens.")
+        return "failed"
+    if done:
+        ctx.st.set("rewrite_rules", done)
+    if done == "adjusted":
+        ctx.info(f"Adjusted .htaccess so links work under {urllib.parse.urlsplit(new_url).path or '/'}.")
+    elif done == "created":
+        ctx.info("There was no .htaccess, so I created one with WordPress's standard rules. Pages other than the home page need them.")
+    elif done == "added":
+        ctx.info("Added WordPress's standard rules to .htaccess. They were missing, and pages other than the home page need them.")
+    return done
 
 
 # A list saved before this marker came from the old "ask once and remember"
@@ -931,7 +944,7 @@ def stage_deploy(ctx: Context) -> None:
     with ctx.timed("putting the files in place"):
         _place_files(ctx, runner, folder)
     _write_config(ctx, folder)
-    _fix_rewrite_rules(ctx, folder)
+    ensure_rewrite_rules(ctx, folder)
     with ctx.timed("changing the address"):
         _address_from_file(ctx, runner, folder)
         _finish_address(ctx, runner, folder)

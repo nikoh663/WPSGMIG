@@ -1,0 +1,24 @@
+
+  ╭────────────────────────────────╮
+  │  wpmigrate 1.8.2               │
+  │  Let's check your copied site  │
+  ╰────────────────────────────────╯
+  ✓ Checking the site in /home/wpuser/www/dest.test/public_html
+    (https://dest.test).
+  ✓ Cleared the copy's caches, so I see it as a first visitor will.
+  Opening your copy to make sure it works...
+
+  Your copy does not work yet. This is what I saw when I opened it:
+  • /reviews/, /hello-from-source-a/ and /sample-page/: the server answered
+    with error 404
+  ! Part of the copy is not working. The web server says "not found" without
+    asking WordPress, although
+    /home/wpuser/www/dest.test/public_html/.htaccess has WordPress's rules.
+    This server does not seem to use that file: ask your host to allow
+    .htaccess (AllowOverride All, with mod_rewrite), or on nginx to send
+    unknown addresses to index.php. Then run me again and I will check once
+    more.
+    A detailed log is in
+    /home/wpuser/.wpmigrate/checks/home_wpuser_www_dest.test_public_html/wpmigrate.log
+    Once you have fixed it, run me again: I check the copy once more.
+exit 17

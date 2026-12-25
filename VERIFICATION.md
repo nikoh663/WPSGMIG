@@ -281,3 +281,22 @@ falls back to the official GitHub release. Checked on 2026-12-25:
 
 Not tested: a full migration with v0.11.13 (the scenarios used v0.11.8), and the
 download from the server that got the 403.
+
+## 1.8.2: .htaccess rules and a more reliable check
+
+Checked on 2026-12-25 with transfer engine v0.11.13, WordPress 7.2 and the real
+sg-cachepress and sg-security plugins (installed from their wordpress.org zips).
+
+| # | Scenario | Transcript | Result |
+|---|---|---|---|
+| 46 before (1.8.1) | The original has no `.htaccess` (its server sends every address to WordPress, as nginx does); the two plugins are installed on the copy | `46-before-no-htaccess-on-source.txt` | The problem. The plugins make an `.htaccess` with only their own rules, readable only by the account (0600). Every page answers 403, yet the run ends with "All done" and exit 0. Without the plugins there is no `.htaccess`, inner pages answer 404, and the check blames the PHP version. |
+| 46 | Same, 1.8.2 | `46-no-htaccess-on-source.txt` | Pass. `.htaccess` has the plugins' and WordPress's rules and is readable; home, inner and login page answer 200, an unknown address 404. |
+| 47 | An `.htaccess` with a redirect is already in the folder and the person leaves it | `47-own-htaccess-left-in-folder.txt` | Pass. Its redirect still works, WordPress's rules are added, and the original's file is kept in the private folder. |
+| 48 | `--check` on the broken 1.8.1 copy from "46 before" | `48-check-repairs-earlier-copy.txt` | Pass. Rules added, permissions corrected, all pages 200 (403 before). |
+| 49 | `--check` where the web server ignores `.htaccess` | `49-check-server-ignores-htaccess.txt` | Pass. Exit 17, and the advice is about `.htaccess`, not PHP. |
+
+Run again with 1.8.2, same result as before: 01, 06 (its old site had no
+`.htaccess`; its inner page now opens), 09, 39, 40a, 40b, 41.
+
+Not tested: SiteGround's own servers, multisite, and an original that keeps
+WordPress in its own folder (for multisite only the text of the rules is unit tested).
