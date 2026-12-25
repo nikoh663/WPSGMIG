@@ -264,3 +264,20 @@ sign-out; hidden multi-line reading in a real pseudo-terminal, including a
 | 43 | Login page has a CAPTCHA; the person pastes a bash Copy as cURL | `43-captcha-browser-sign-in.txt` | Pass. "The login page of your original site asks for a CAPTCHA", then the four browser steps; after the paste "Signed in to your original site with your browser's sign-in." The copy finished (exit 0). At cleanup "Signed out of your original site, so the browser sign-in you pasted no longer works". Afterwards the pasted cookies get 302 to wp-login.php (reauth=1); no cookie value is in ~/.wpmigrate or the transcript. |
 | 44 | Two-step login after a correct password; the person pastes a Windows cmd Copy as cURL | `44-two-step-browser-sign-in-cmd.txt` | Pass. "The administrator account uses two-step login", the paste is accepted, the copy finishes and the session is signed out (exit 0). |
 | 45 | CAPTCHA, and the person presses Enter without pasting | `45-captcha-enter-for-manual.txt` | Pass. "You chose to do the steps on your original site by hand; the instructions follow." and the usual manual steps with the Migration Token appear. |
+
+## 1.8.1: when wordpress.org refuses the server
+
+On a real server the download of `reprint.phar` from plugins.svn.wordpress.org
+got HTTP 403, while the same address worked from the test machine. The tool now
+falls back to the official GitHub release. Checked on 2026-12-25:
+
+- The wordpress.org file and the GitHub release file (v0.11.13) have the same
+  SHA-256, and it starts on PHP 8.6.1 through the tool's launcher, with and
+  without a pinned address.
+- With the wordpress.org address answering 403, the tool downloaded the GitHub
+  file and carried on.
+- `--reprint-phar` pointing at a folder is explained, and the tool no longer
+  advises deleting a path the person gave.
+
+Not tested: a full migration with v0.11.13 (the scenarios used v0.11.8), and the
+download from the server that got the 403.
