@@ -32,7 +32,9 @@ extensions (all common on hosting). It runs as your normal hosting user and does
    `example.com/public_html/new`, it suggests `https://example.com/new`.
    Otherwise it suggests the same address as the old site.
 2. Checks this server: Python, a suitable PHP, disk space, and Reprint. If no
-   `reprint.phar` is given with `--reprint-phar`, it downloads the official one.
+   `reprint.phar` is given with `--reprint-phar`, it downloads the official one
+   from wordpress.org, or from the project's GitHub release if wordpress.org
+   refuses this server.
 3. Logs in to the old site's wp-admin like a browser would. It stops after 3
    wrong tries so the account is not locked.
 4. Installs and activates the Reprint plugin on the old site, unless it is

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import secrets as random_tokens
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 from wpmigrate import constants
@@ -362,6 +364,73 @@ def stage_collect(ctx: Context) -> None:
 
 # -- stage 2 ------------------------------------------------------------------
 
+def engine_version(ctx: Context, php: php_module.PhpBinary, phar: Path) -> str | None:
+    """The version ``phar`` reports, or None when it does not run."""
+    result = ctx.system.run([php.path, str(phar), "--version"], timeout=60)
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return result.stdout.strip().splitlines()[-1]
+
+
+def given_engine(path: str) -> Path:
+    """The file meant by ``--reprint-phar``; a folder that holds it is fine too."""
+    phar = Path(path).expanduser().resolve()
+    if phar.is_dir():
+        if not (phar / "reprint.phar").is_file():
+            raise RequirementsFailed(
+                f"--reprint-phar was given the folder {phar}, but it needs the reprint.phar file itself.",
+                "Leave --reprint-phar out so the tool downloads the file, or give the full path of the file, ending in reprint.phar.",
+            )
+        phar = phar / "reprint.phar"
+    if not phar.exists():
+        raise RequirementsFailed(f"{phar} does not exist.", "Check the path given with --reprint-phar.")
+    return phar
+
+
+def transfer_engine(ctx: Context, php: php_module.PhpBinary) -> tuple[Path, str]:
+    """A reprint.phar that runs with ``php``, and its version.
+
+    Uses the file from ``--reprint-phar`` or the tool's own copy, and otherwise
+    downloads it from the first official address that gives a working file.
+    """
+    if ctx.options.reprint_phar:
+        phar = given_engine(ctx.options.reprint_phar)
+        version = engine_version(ctx, php, phar)
+        if version is None:
+            # Never advise deleting: this path is the person's, not the tool's.
+            raise RequirementsFailed(
+                f"The file given with --reprint-phar ({phar}) does not run with PHP {php.version_text}.",
+                "Leave --reprint-phar out so the tool downloads the file itself, or try another PHP with --php.",
+            )
+        return phar, version
+
+    phar = ctx.p.tools / "reprint.phar"
+    if phar.exists():
+        version = engine_version(ctx, php, phar)
+        if version is not None:
+            return phar, version
+        ctx.log(f"the saved {phar} does not run; downloading it again")
+    ctx.info("Getting things ready...")
+    problems = []
+    for url in constants.REPRINT_PHAR_URLS:
+        host = urllib.parse.urlsplit(url).hostname
+        try:
+            download(url, phar, user_agent=ctx.options.user_agent)
+        except (OSError, http.client.HTTPException) as error:
+            problems.append(f"{host}: {error}")
+        else:
+            version = engine_version(ctx, php, phar)
+            if version is not None:
+                return phar, version
+            problems.append(f"{host}: the file does not run with PHP {php.version_text}")
+        ctx.log(f"transfer engine from {url} failed: {problems[-1]}")
+    raise RequirementsFailed(
+        f"I could not get a working transfer engine ({'; '.join(problems)}).",
+        f"Download {constants.REPRINT_PHAR_URLS[-1]} on your computer, upload it to your home folder on this server, "
+        f"and run the tool with --reprint-phar={ctx.system.home() / 'reprint.phar'}. If it still does not run, try another PHP with --php.",
+    )
+
+
 def stage_requirements(ctx: Context) -> None:
     """Check Python, PHP, disk space and folders; get reprint.phar."""
     if sys.version_info < (3, 10):
@@ -396,22 +465,7 @@ def stage_requirements(ctx: Context) -> None:
     for directory in (ctx.p.root, ctx.p.reprint_state, ctx.p.download, ctx.p.tools):
         if not LocalSystem.is_writable_dir(directory):
             raise RequirementsFailed(f"The folder {directory} cannot be written to.", "Check the folder's permissions in your hosting panel's file manager.")
-    phar = Path(ctx.options.reprint_phar).resolve() if ctx.options.reprint_phar else ctx.p.tools / "reprint.phar"
-    if not phar.exists():
-        if ctx.options.reprint_phar:
-            raise RequirementsFailed(f"{phar} does not exist.", "Check the path given with --reprint-phar.")
-        ctx.info("Getting things ready...")
-        try:
-            download(constants.REPRINT_PHAR_URL, phar, user_agent=ctx.options.user_agent)
-        except OSError as error:
-            raise RequirementsFailed(
-                f"Downloading the transfer engine failed ({error}).",
-                f"Check this server's internet access, or download {constants.REPRINT_PHAR_URL} yourself and run the tool with --reprint-phar=PATH.",
-            ) from error
-    version = ctx.system.run([chosen.path, str(phar), "--version"], timeout=60)
-    if version.returncode != 0 or not version.stdout.strip():
-        raise RequirementsFailed(f"The transfer engine at {phar} does not run with PHP {chosen.version_text}.", "Delete that file so the tool downloads it again, or try another PHP with --php.")
-    reprint_version = version.stdout.strip().splitlines()[-1]
+    phar, reprint_version = transfer_engine(ctx, chosen)
     ctx.info("Everything needed is in place.", engine_version=reprint_version)
     ctx.st.update({
         "php_path": chosen.path,

@@ -17,7 +17,12 @@ BROWSER_ACCEPT = (
 BROWSER_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
 BROWSER_ACCEPT_ENCODING = "gzip, deflate"
 
-REPRINT_PHAR_URL = "https://plugins.svn.wordpress.org/reprint/downloads/reprint.phar"
+# Official places to get reprint.phar, tried in this order. wordpress.org refuses
+# some servers' addresses with a 403; the GitHub release is the same file.
+REPRINT_PHAR_URLS = (
+    "https://plugins.svn.wordpress.org/reprint/downloads/reprint.phar",
+    "https://github.com/WordPress/reprint/releases/latest/download/reprint.phar",
+)
 WP_CLI_PHAR_URL = "https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar"
 
 # Plugin directory slug and the admin page the plugin registers under Tools.
