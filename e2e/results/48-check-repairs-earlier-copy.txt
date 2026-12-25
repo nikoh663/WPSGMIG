@@ -1,0 +1,21 @@
+
+  ╭────────────────────────────────╮
+  │  wpmigrate 1.8.2               │
+  │  Let's check your copied site  │
+  ╰────────────────────────────────╯
+  ✓ Checking the site in /home/wpuser/www/dest.test/public_html
+    (https://dest.test).
+  ✓ Cleared the copy's caches (SiteGround Speed Optimizer), so I see it as a
+    first visitor will.
+  ✓ Added WordPress's standard rules to .htaccess. They were missing, and
+    pages other than the home page need them.
+  ✓ The web server could not read 3 .htaccess file(s), which can block the
+    whole site (error 403). I corrected their permissions.
+  Opening your copy to make sure it works...
+  ✓ Your copy opens without errors: home page ✓, login page ✓, 3 more page(s)
+    ✓.
+  ✓ It looks the same as your original site (4 page(s) compared: text, size,
+    images and title).
+  ✓ The .htaccess from before is kept in
+    /home/wpuser/.wpmigrate/checks/home_wpuser_www_dest.test_public_html/backups/htaccess-20261225-113146.txt.
+exit 0

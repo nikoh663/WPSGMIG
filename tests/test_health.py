@@ -1,6 +1,7 @@
 """Tests for the check that the copy works: drop-ins, page checks and the check stage."""
 
 import http.server
+import json
 import os
 import threading
 import time
@@ -12,12 +13,12 @@ from unittest import mock
 import shutil
 import subprocess
 
-from wpmigrate.engine import caches, health, stages_check
+from wpmigrate.engine import caches, health, rewrite, stages_check
 from wpmigrate.engine.context import Context, Options, Secrets
 from wpmigrate.engine.events import EventList, Status
 from wpmigrate.engine.prompts import ScriptedPrompter
 from wpmigrate.engine.state import SitePaths, StateStore
-from wpmigrate.engine.system import LocalSystem
+from wpmigrate.engine.system import CommandResult, LocalSystem
 from wpmigrate.redact import Redactor
 
 REDIS_DROPIN = """<?php
@@ -181,10 +182,16 @@ class _Site(http.server.BaseHTTPRequestHandler):
 
     folder: Path
     pages: dict = {}
+    answers: dict = {}  # path -> (status, body[, headers])
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
-        if path.startswith("/.wpmigrate-check-") and (self.folder / path[1:]).is_file():
+        if path in self.answers:
+            if path == "/cookie/" and "seen=1" in (self.headers.get("Cookie") or ""):
+                self._send(200, HOME_PAGE)
+            else:
+                self._send(*self.answers[path])
+        elif path.startswith("/.wpmigrate-check-") and (self.folder / path[1:]).is_file():
             self._send(200, (self.folder / path[1:]).read_text())
         elif path == "/old-home/":
             self.send_response(301)
@@ -201,6 +208,8 @@ class _Site(http.server.BaseHTTPRequestHandler):
             self._send(500, CRITICAL)
         elif path == "/wp-login.php":
             self._send(200, LOGIN_PAGE)
+        elif path == "/wp-json/":
+            self._send(200, '{"namespaces":["wp/v2"],"routes":{"/wp-json/":{}}}')
         elif path in self.pages:
             self._send(200, self.pages[path])
         elif path == "/":
@@ -208,10 +217,12 @@ class _Site(http.server.BaseHTTPRequestHandler):
         else:
             self._send(404, "Not found")
 
-    def _send(self, status, body):
-        data = body.encode()
+    def _send(self, status, body, headers=None):
+        data = body if isinstance(body, bytes) else body.encode()
         self.send_response(status)
         self.send_header("Content-Type", "text/html")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -240,6 +251,11 @@ class CompareTests(unittest.TestCase):
         result = health.compare_pages("/", ARTICLE.format(host="a.example"), FRAME_ONLY, "https://a.example", "https://a.example")
         self.assertEqual(result.verdict, "broken")
         self.assertIn("characters of text", result.reasons[0])
+
+    def test_smaller_page_with_all_its_text_is_not_broken(self):
+        copy = ARTICLE.format(host="a.example")
+        original = copy.replace("</head>", "<style>" + "p{color:red}" * 2000 + "</style></head>")
+        self.assertEqual(health.compare_pages("/", original, copy, "https://a.example", "https://a.example").verdict, "different")
 
     def test_less_text_fewer_images_and_title(self):
         original = ARTICLE.format(host="a.example")
@@ -485,6 +501,146 @@ class SiteCheckTests(unittest.TestCase):
                 mock.patch.object(stages_check.pinning, "resolve_all", return_value=["198.51.100.7"]):
             self.assertEqual(stages_check.find_copy_ip(ctx, self.folder, self.url), "127.0.0.1")
         self.assertEqual(served, ["192.0.2.10", "203.0.113.5", "127.0.0.1"])
+
+    # -- pages that are not broken after all, and failures that used to pass ----------
+
+    def _look(self, answers, extra=(), original=None):
+        """Run the check on a site that gives these answers: path -> (status, body[, headers])."""
+        self.server.RequestHandlerClass.answers = answers
+        ctx = self._context()
+        if original is not None:
+            handler = type("Original", (_Site,), {"folder": Path(self.tmp.name) / "nothing", "answers": original})
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            ctx.st.update({"source_url": f"http://127.0.0.1:{server.server_address[1]}"})
+        with mock.patch.object(stages_check, "sample_paths", return_value=list(extra)), mock.patch.object(stages_check, "DEBUG_PAUSES", (0,)):
+            self._run(ctx)
+        return ctx, ctx.st.get("site_check")
+
+    def test_inner_page_missing_is_about_links_not_php(self):
+        (self.folder / "wp-content" / "plugins" / "redis-cache").mkdir()
+        (self.folder / "wp-config.php").write_text("<?php\n")
+        with mock.patch.object(stages_check, "ask_php_why") as asked, mock.patch.object(stages_check, "try_without_dropins") as tried:
+            ctx, check = self._look({"/about/": (404, "Not Found")}, ["/about/"])
+        asked.assert_not_called()
+        tried.assert_not_called()
+        self.assertEqual(check["status"], "broken")
+        self.assertTrue(check["home_works"])
+        self.assertIn("without asking WordPress", check["advice"])
+        self.assertNotIn("PHP version", check["advice"])
+
+    def test_no_posts_to_try_links_are_still_checked(self):
+        _, check = self._look({"/wp-json/": (404, "Not Found")})
+        self.assertEqual(check["status"], "broken")
+        self.assertIn("pages other than the home page", check["problems"][0])
+        # WordPress's own "not found" page (no REST address) means links do work.
+        _, check = self._look({"/wp-json/": (404, HOME_PAGE)})
+        self.assertEqual(check["status"], "ok")
+
+    def test_rules_are_added_before_looking(self):
+        ctx, _ = self._look({})
+        self.assertTrue(rewrite.has_rules((self.folder / ".htaccess").read_text()))
+        self.assertTrue(any("created one with WordPress" in message for message in self._messages(ctx, Status.INFO)))
+
+    def test_same_error_on_the_original_is_not_a_fault(self):
+        soon = "<html><title>Coming soon</title><body>wp-content Briefly unavailable for scheduled maintenance</body></html>"
+        answers = {"/": (503, soon), "/members/": (403, "no"), "/gone/": (404, HOME_PAGE)}
+        ctx, check = self._look(answers, ["/members/", "/gone/"], original=answers)
+        self.assertEqual(check["status"], "ok")
+        self.assertTrue(any("same as on your original" in message for message in self._messages(ctx, Status.INFO)))
+        self.assertFalse(any("home page ✓" in message for message in self._messages(ctx, Status.INFO)))
+
+    def test_article_quoting_an_error(self):
+        article = "<html><body><p>\nFatal error: Uncaught Error is a common message.</p>" + HOME_PAGE + "</body></html>"
+        _, check = self._look({"/help/": (200, article)}, ["/help/"], original={"/help/": (200, article)})
+        self.assertEqual(check["status"], "ok")
+
+    def test_real_error_stays_one_even_if_the_original_has_it(self):
+        answers = {"/": (500, CRITICAL)}
+        self.assertEqual(self._look(answers, original=answers)[1]["status"], "broken")
+
+    def test_members_page_without_an_original(self):
+        self.assertEqual(self._look({"/members/": (403, "no")}, ["/members/"])[1]["status"], "ok")
+        self.assertEqual(self._look({"/": (403, "Forbidden")})[1]["status"], "broken")
+
+    def test_firewall_page_is_not_the_original(self):
+        challenge = "<html><title>Just a moment...</title><body>" + "Checking your browser. " * 400 + "</body></html>"
+        ctx, check = self._look({}, original={"/": (200, challenge)})
+        self.assertEqual((check["status"], check["compared"]), ("ok", 0))
+
+    def test_redirects_in_a_circle(self):
+        _, check = self._look({"/": (301, "", {"Location": "/"})})
+        self.assertEqual(check["status"], "broken")
+        self.assertIn("circle", check["problems"][0])
+
+    def test_redirect_that_sets_a_cookie_is_followed(self):
+        status, body, _, _ = health.fetch(self._cookie_site(), "127.0.0.1", "/cookie/")
+        self.assertEqual((status, "wp-content" in body), (200, True))
+
+    def _cookie_site(self):
+        self.server.RequestHandlerClass.answers = {"/cookie/": (302, "", {"Location": "/cookie/", "Set-Cookie": "seen=1; path=/"})}
+        return self.url
+
+    def test_home_page_that_leads_back_to_the_original(self):
+        self.server.RequestHandlerClass.answers = {"/": (301, "", {"Location": "https://www.old.example/"})}
+        ctx = self._context()
+        ctx.st.update({"source_url": "https://old.example"})
+        with mock.patch.object(stages_check, "fetch_originals", return_value={}):
+            self._run(ctx)
+        check = ctx.st.get("site_check")
+        self.assertEqual(check["status"], "broken")
+        self.assertIn("original site", check["problems"][0])
+
+    def test_silent_page_is_not_ticked(self):
+        real = health.check_page
+
+        def check_page(url, ip, path, **options):
+            return health.PageCheck(path, url + path, problem="no answer (timed out)") if path == "/" else real(url, ip, path, **options)
+
+        with mock.patch.object(health, "check_page", side_effect=check_page):
+            _, check = self._look({})
+        self.assertEqual(check["status"], "broken")
+        self.assertIn("does not answer", check["problems"][0])
+
+    def test_compressed_answer(self):
+        import gzip
+        self.server.RequestHandlerClass.answers = {"/": (200, gzip.compress(HOME_PAGE.encode()), {"Content-Encoding": "gzip"})}
+        self.assertEqual(health.fetch(self.url, "127.0.0.1", "/")[1], HOME_PAGE)
+
+    def test_stale_addresses_are_rebuilt(self):
+        def refresh(ctx, folder):
+            self.server.RequestHandlerClass.answers = {"/about/": (200, HOME_PAGE)}
+            return True
+
+        with mock.patch.object(stages_check, "refresh_links", side_effect=refresh):
+            _, check = self._look({"/about/": (404, HOME_PAGE)}, ["/about/"])
+        self.assertEqual(check["status"], "ok")
+
+    def test_folder_reached_over_http_only(self):
+        ctx = self._context()
+
+        def serves(folder, url, ip, **kwargs):
+            return ip == "127.0.0.1" and "ports" not in kwargs
+
+        with mock.patch.object(stages_check.pinning, "folder_serves_address", side_effect=serves), \
+                mock.patch.object(stages_check.dest, "server_ip_candidates", return_value=[]), \
+                mock.patch.object(stages_check.pinning, "local_addresses", return_value=[]), \
+                mock.patch.object(stages_check.pinning, "resolve_all", return_value=[]):
+            self.assertIsNone(stages_check.find_copy_ip(ctx, self.folder, "https://site.test"))
+        self.assertTrue(ctx.st.get("site_check_no_https"))
+
+    def test_sample_paths(self):
+        class Cli:
+            def run(self, folder, args, **kwargs):
+                rows = [{"url": "http://www.site.test/new/a/", "post_type": "post"}, {"url": "https://site.test/new/b/", "post_type": "post"},
+                        {"url": "https://site.test/new/?p=1", "post_type": "post"}, {"url": "https://site.test/new/", "post_type": "page"},
+                        {"url": "https://site.test/new/about/", "post_type": "page"}, {"url": "https://site.test/newer/", "post_type": "page"}]
+                return CommandResult(0, "Notice: something\n" + json.dumps(rows), "")
+
+        with mock.patch.object(stages_check, "_cli", return_value=Cli()):
+            self.assertEqual(stages_check.sample_paths(self._context(), self.folder, "https://site.test/new"), ["/a/", "/about/", "/b/"])
 
 
 class DebugBlockTests(unittest.TestCase):

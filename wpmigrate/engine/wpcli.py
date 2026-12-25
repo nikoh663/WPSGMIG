@@ -74,7 +74,10 @@ class WpCli:
         argv = [*self.command, *args, f"--path={folder}"]
         if skip_plugins:
             argv += ["--skip-plugins", "--skip-themes"]
-        return self.system.run(argv, timeout=timeout, cwd=str(folder))
+        # What plugins write while WP-CLI runs belongs to the site: with the tool's
+        # private umask their .htaccess would be unreadable for the web server,
+        # which then answers 403 for the whole site.
+        return self.system.run(argv, timeout=timeout, cwd=str(folder), umask=0o022)
 
     def option_get(self, folder: Path, name: str, *, skip_plugins: bool = True) -> str | None:
         result = self.run(folder, ["option", "get", name], skip_plugins=skip_plugins)

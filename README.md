@@ -281,13 +281,23 @@ its cache server (Redis, Memcached) is missing, every page answers with error
    Avada, Oxygen, Bricks, Spectra). A plugin that is not installed is
    skipped. The original site is never touched. The list is `CLEARERS` in
    `wpmigrate/engine/caches.py`.
+   Then **WordPress's rules are added to `.htaccess`** when they are missing
+   (they are also added right after the files are put in place). Without them
+   only the home page opens. That happens when the original runs on nginx and
+   has no `.htaccess`, when an `.htaccess` that was already in the folder was
+   left there, or when a plugin made a file with only its own rules. All other
+   lines stay as they are. An `.htaccess` the web server cannot read is made
+   readable, because it blocks the whole site with error 403.
 3. **The home page and the login page are opened** on this server, at its own
    address (proven by reading back a random file put in the site's folder), so
    this also works before the domain's DNS points here. Certificates are not
    checked for this. A server error (5xx), a PHP fatal or parse error, "Error
    establishing a database connection", maintenance mode, or a blank page
    counts as broken. A login page that a security plugin has hidden is fine.
-   Up to three recently changed posts and pages are opened as well.
+   Up to three recently changed posts and pages are opened as well. Pages that
+   are not found, refused, never answer or redirect in a circle count as broken
+   too, each with its own advice. An error that the original site gives at the
+   same address (a members-only page, a coming-soon page) does not count.
 4. **The pages are compared with the original site.** The same pages are
    fetched from the original (at the old server's address when the domain
    already points here) and compared after the old address is replaced by the
@@ -315,6 +325,23 @@ its cache server (Redis, Memcached) is missing, every page answers with error
 Nothing is deleted: set-aside files are moved to
 `~/.wpmigrate/sites/<site>/set-aside/`, and the summary gives the `mv` command
 that puts each one back.
+
+### Checking or repairing a copy you already made
+
+In the copied site's folder, run the tool with `--check`:
+
+```
+python3 wpmigrate.pyz --check
+```
+
+It clears the site's caches, adds WordPress's rules to `.htaccess` when they
+are missing, sets aside leftover cache files as described above, and opens the
+pages. It copies nothing and does not change the original site. The
+`.htaccess` from before is kept in `~/.wpmigrate/checks/<site>/backups/`. The exit code is 0, or
+17 when the site does not work (0 too when it could not be opened from this
+server, which the tool then says). If the web server does not use `.htaccess` at
+all (nginx, or `AllowOverride None`), the tool says so: only the host can
+change that.
 
 ## Signing in when the login has a CAPTCHA or two-step login
 

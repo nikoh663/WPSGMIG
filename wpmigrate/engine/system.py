@@ -41,6 +41,7 @@ class System(Protocol):
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
         timeout: float | None = None,
+        umask: int | None = None,
     ) -> CommandResult:  # pragma: no cover - protocol
         ...
 
@@ -79,8 +80,8 @@ class LocalSystem:
             merged.update(env)
         return merged
 
-    def _preexec(self) -> None:  # runs in the child before exec
-        os.umask(self._umask)
+    def _preexec(self, umask: int | None = None) -> None:  # runs in the child before exec
+        os.umask(self._umask if umask is None else umask)
         try:
             os.nice(5)
         except OSError:
@@ -94,8 +95,13 @@ class LocalSystem:
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
         timeout: float | None = None,
+        umask: int | None = None,
     ) -> CommandResult:
-        """Run a command to completion and capture its output."""
+        """Run a command to completion and capture its output.
+
+        ``umask`` replaces the private default (077) for commands that make
+        files the web server must read.
+        """
         completed = subprocess.run(
             list(argv),
             input=stdin_text if stdin_text is not None else "",
@@ -105,7 +111,7 @@ class LocalSystem:
             env=self._child_env(env),
             cwd=cwd,
             timeout=timeout,
-            preexec_fn=self._preexec,
+            preexec_fn=self._preexec if umask is None else lambda: self._preexec(umask),
             check=False,
         )
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
@@ -218,10 +224,14 @@ class LocalSystem:
     @staticmethod
     def write_file(path: Path, text: str, mode: int = 0o644) -> None:
         """Atomically write a site file with an ordinary web-readable mode."""
+        LocalSystem.write_bytes(path, text.encode("utf-8"), mode)
+
+    @staticmethod
+    def write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
         temporary = path.with_name(f".{path.name}.wpmigrate-tmp")
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
         os.replace(temporary, path)
         os.chmod(path, mode)
 
